@@ -115,6 +115,14 @@ shims/wrappers around the user's `claude` binary.
   rides the existing session spreads with no new IPC. The two detection layers (the hook stream and
   the transcript heuristic) are detailed in
   [§3](#3-signal-inventory--three-independent-layers); see [§9](#9-delivery-record) for the commits.
+- **Cloud scheduled tasks** *(post-plan)* — a third tab, **Scheduled**, lists the signed-in
+  claude.ai account's cloud scheduled tasks ("routines") beside the local ones: on/off, the
+  schedule in words, a next-run countdown, repo and non-schedule trigger chips, how the last run
+  ended, and pips for the recent ones. A task mid-run is badged **running** and also joins the
+  "Looping now" strip with a `cloud` badge, so one strip answers "what is looping right now?"
+  whether it runs on this Mac or in Anthropic's cloud. Read-only by design: rows open on claude.ai,
+  where editing, pausing and *Run now* live. This is a fourth signal layer
+  ([§3](#3-signal-inventory--three-independent-layers)) and the first one that isn't local.
 - **Awake-session consumers** *(post-plan, v1.5.0)* — the keep-awake feature
   ([`awake-sessions.md`](awake-sessions.md)) reads this layer's snapshot: `countWorkingAgents()`
   calls `getTerminals(listRepos())` and counts entries + unbound sessions in `working`. That count
@@ -246,6 +254,33 @@ entry (`tmux · session:window`) on the hosting tab; focus runs `switch-client` 
 unit separator (session names can contain anything printable); no server short-circuits to null
 on one fast failing call, cached.
 
+### L5 (addendum) — cloud scheduled tasks — `routines.ts` + `claudeauth.ts`
+
+The only layer that leaves the machine, and the only one about work that isn't on it.
+
+- **Source** — `GET claude.ai/v1/code/sessions` filtered to *trigger sessions*: the same listing
+  the routines page and the Claude Code CLI use. A second call over the ordinary session listing
+  maps each run back to its task by `trigger_id`, giving the last-run outcome and the live flag.
+- **Auth** — the OAuth access token Claude Code stores in the macOS Keychain
+  (`Claude Code-credentials`), with `~/.claude/.credentials.json` as the fallback. `claudeauth.ts`
+  was split out of `usage.ts` so the quota bars and this layer share one reader and one expiry
+  rule; the credential watch now invalidates both caches, so a `/login` recovers both at once.
+  Nothing is ever written: no task is created, edited, paused or fired from the app.
+- **Undocumented-endpoint discipline** — the filter parameter has changed before, so the query
+  form is **probed**, not assumed: a short ordered list of known forms is tried until one answers
+  with trigger sessions, and the winner is reused for the rest of the run. Every field is read
+  through a candidate-name picker (`trigger_id`/`id`, `is_paused`/`enabled`, `cron`/
+  `cron_expression`, …) that descends one level into nested trigger objects, so a rename degrades
+  one column rather than the panel. One log line per run names the fields that came back — field
+  names only, never a task's name, prompt or repository.
+- **Derived locally** — when the listing sends no phrasing, the schedule is rendered from the cron
+  expression ("Every weekday at 8:00 AM", "At 10:17 AM and 10:17 PM, every day") and the next run
+  is computed by walking the expression forward a minute at a time, capped at 90 days, in the
+  Mac's local timezone.
+- **Cost** — a 60s cache, in-flight coalescing, a 15s error cache and a `Retry-After`-honoring 429
+  backoff, so the panel's 60s poll costs at most one request a minute and a failure keeps the last
+  good list on screen.
+
 ### State machine (as built)
 
 States: `working` · `permission` · `input` · `ended` · `unknown`.
@@ -293,7 +328,9 @@ src/main/agentsessions.ts   heuristic transcript classifier + event/heuristic me
 src/main/agentevents.ts     hook-event watcher: state machine, clearing rule, timeline, GC, push
 src/main/hooks-setup.ts     consent-gated installer / uninstaller / variant switch + recorder script
 src/main/tmux.ts            pane↔client mapping + pane reveal
-src/renderer/src/components/TerminalsWindow.tsx   docked panel: Terminals|Events tabs, "Looping now" strip, prefs, hooks card
+src/main/claudeauth.ts      Claude Code's OAuth credentials: Keychain, file fallback, expiry, fingerprint
+src/main/routines.ts        cloud scheduled tasks + runs, query probing, cron rendering, next-run clock
+src/renderer/src/components/TerminalsWindow.tsx   docked panel: Terminals|Events|Scheduled tabs, "Looping now" strip, prefs, hooks card
 ```
 
 Everything privileged lives in the main process behind typed IPC; the renderer stays sandboxed.
@@ -326,6 +363,8 @@ smoke-tested under plain node (`hooks-setup` needs an `--alias:electron=<stub>`)
 | `getAgentTimeline(paths)` | `sessions:timeline` | recent lifecycle events, repo-resolved at the boundary |
 | `onSessionsUpdate(cb)` | `sessions:update` *(push)* | fired by the watcher after cache invalidation |
 | `getHooksStatus()` / `installHooks(detailed?)` / `uninstallHooks()` | `hooks:*` | consent-gated settings management |
+| `getRoutines()` | `routines:get` | cloud scheduled tasks + recent runs (60s cache, probed query) |
+| `openClaudeUrl(url)` | `actions:openClaudeUrl` | opens a task or run on claude.ai (https + host allowlist) |
 | `getPanelPrefs()` / `setPanelPrefs(patch)` | `prefs:*` | persisted panel preferences |
 | `setBadge(n)` | `badge:set` | dock badge; a rising count bounces once |
 | `launchAgent(path)` | `actions:launchAgent` | new Terminal at the repo running claude (tracked) |
@@ -345,6 +384,7 @@ main window per panel; pin state stays synchronized.
 | Terminal topology + joins | 5s while the panel is open; 15s background pass for the chip/badge |
 | Hook events | instant (`fs.watch` → `sessions:update` push) |
 | Waiting-state clears | instant (transcript `fs.watch`) with the GC sweep as backup |
+| Cloud scheduled tasks | 60s while the panel is open, plus once on opening the Scheduled tab |
 | Session GC (dead pids, ended files) | 30s |
 | Caches | snapshot 4s · ps 3s · lsof cwd 30s · tmux 4s |
 
@@ -395,6 +435,9 @@ bounded 5–60 min) — every notification class gated by the persisted preferen
 | App closed while events accrue | Files buffer; replayed on launch; states reconciled against live pids before first paint |
 | Two sessions in one project, no hooks | Project-level inference shared; per-tab title glyphs correct working/idle; hooks fully separate them |
 | Hook schema / transcript drift | Tolerant parsing → `unknown` + heuristics |
+| Claude Code signed out / token expired | Scheduled tab shows "run `claude` once"; every local layer unaffected |
+| claude.ai unreachable or throttled | Last good task list stays on screen with a "refresh failed" footer; 429 honors `Retry-After` |
+| Listing schema drift | Query forms probed in order; per-field candidate names; one field-names-only log line to diagnose |
 
 ---
 
@@ -439,6 +482,8 @@ bounded 5–60 min) — every notification class gated by the persisted preferen
 | 3 — extended | `d411669` palette launch + telemetry chips · `ec9a6d9` timeline backend, detailed variant, host activation, prefs, bounce · `4857718` Events tab, prefs toggles, unbound activation, stale escalation · `32f558e` repo-card launch button · `30c06ba` README · `efe8756` tmux mapping |
 | 5 — awake consumers *(post-plan)* | `aa2297c` extend while agents work · `9e240cb` tmux `nudgeMarkedPanes` · `afac661` auto-start when agents work · shipped in v1.5.0 (`20d57bf`) |
 | 4 — automations strip *(post-plan)* | `3f2f4df` "Looping now" pop-out — hook-stream loop/cron tagging + `AutomationStrip` UI (v1.4.0) · `1160338` hook-free detection via the transcript heuristic (v1.4.1) |
+
+| 6 — cloud scheduled tasks *(post-plan)* | `routines.ts` + `claudeauth.ts` (split out of `usage.ts`), `routines:get` / `actions:openClaudeUrl`, the **Scheduled** tab and `cloud` strip rows, `screenshot-terminals-scheduled.png` |
 
 The original nice-to-haves have since landed too: a README screenshot of the panel ships under
 [`docs/`](.) (regenerated from a synthetic, identity-free demo profile), leaving only a hands-on

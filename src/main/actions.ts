@@ -40,6 +40,32 @@ export async function revealInFinder(repoPath: string): Promise<CommitPushResult
   return err ? { success: false, error: err } : { success: true }
 }
 
+/** Hosts the renderer may hand to the browser. Scheduled-task rows link into
+ *  Claude's own web app, and nothing else should be openable from a payload the
+ *  API supplied, so the allowlist is checked here rather than in the renderer. */
+const WEB_HOSTS = ['claude.ai', 'claude.com']
+
+/** Open a Claude web URL in the default browser (scheduled tasks and their runs). */
+export async function openClaudeUrl(url: string): Promise<CommitPushResult> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return { success: false, error: 'Not a valid URL.' }
+  }
+  const host = parsed.hostname.replace(/^www\./, '')
+  const allowed = WEB_HOSTS.some((h) => host === h || host.endsWith('.' + h))
+  if (parsed.protocol !== 'https:' || !allowed) {
+    return { success: false, error: 'Only Claude web links can be opened from here.' }
+  }
+  try {
+    await shell.openExternal(parsed.toString())
+    return { success: true }
+  } catch (err) {
+    return { success: false, error: redactError(err) }
+  }
+}
+
 export async function openRemote(repoPath: string): Promise<CommitPushResult> {
   try {
     const remote = (await simpleGit(repoPath).remote(['get-url', 'origin'])) as string

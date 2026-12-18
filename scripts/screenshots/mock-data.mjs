@@ -99,6 +99,17 @@ const terminalEntry = (o) => ({
   app: o.app, windowId: o.win, tabIndex: o.tab, tty: o.tty, title: o.title,
   command: o.cmd, cwd: o.cwd, repoPath: o.repo, busy: o.busy, agent: o.agent || null, tmux: o.tmux
 })
+const run = (outcome, dms) => ({
+  sessionId: `run-${outcome}-${dms}`, outcome, startedAt: ago(dms), updatedAt: ago(dms),
+  url: 'https://claude.ai/code/session/00000000-0000-4000-8000-000000000000'
+})
+const routine = (o) => ({
+  id: o.id, name: o.name, enabled: o.enabled !== false, triggers: o.triggers || ['schedule'],
+  cron: o.cron || null, schedule: o.schedule || null, timezone: 'America/New_York',
+  nextRunAt: o.next ? ahead(o.next) : null, prompt: o.prompt || null, repo: o.repo || null,
+  url: `https://claude.ai/code/routines/${o.id}`, runs: o.runs || [], running: !!o.running
+})
+
 const tlEvent = (kind, sid, repo, dms, extra) =>
   Object.assign({ ts: ago(dms), sessionId: sid, kind, cwd: repo, repoPath: repo }, extra || {})
 
@@ -201,6 +212,29 @@ export function buildData() {
           { hash: '6e2c4b8', message: 'Export updated Figma tokens to CSS custom properties', relative: '3h ago' } ] },
         { path: dirOf('mobile-app'), name: 'mobile-app', commits: [
           { hash: '9f44a20', message: 'Implement haptic feedback for swipe-to-refresh', relative: '1h ago' } ] }
+      ]
+    },
+
+    // Cloud scheduled tasks ("routines") on the signed-in claude.ai account.
+    routines: {
+      available: true, fetchedAt: ago(42 * 1000),
+      routines: [
+        routine({ id: 'trg-nightly-deps', name: 'payments-api dependency sweep', cron: '17 2 * * *',
+          schedule: 'Every day at 2:17 AM', next: 4 * HR + 10 * MIN, repo: 'northwind/payments-api',
+          prompt: 'Check for outdated dependencies and open one PR per safe upgrade',
+          running: true, runs: [run('running', 6 * MIN), run('succeeded', 24 * HR), run('succeeded', 48 * HR), run('failed', 72 * HR)] }),
+        routine({ id: 'trg-flaky-tests', name: 'data-pipeline flaky test digest', cron: '0 8 * * 1-5',
+          schedule: 'Every weekday at 8:00 AM', next: 9 * HR + 25 * MIN, repo: 'northwind/data-pipeline',
+          prompt: 'Summarize which tests failed intermittently in the last 24 hours',
+          runs: [run('succeeded', 3 * HR), run('succeeded', 27 * HR), run('cancelled', 51 * HR)] }),
+        routine({ id: 'trg-release-notes', name: 'design-system release notes', triggers: ['schedule', 'github'],
+          cron: '0 18 * * 5', schedule: 'Every Friday at 6:00 PM', next: 25 * HR, repo: 'northwind/design-system',
+          prompt: 'Draft release notes from the merged PRs of this week',
+          runs: [run('succeeded', 6 * 24 * HR), run('succeeded', 13 * 24 * HR)] }),
+        routine({ id: 'trg-docs-audit', name: 'internal-tools docs audit', enabled: false, triggers: ['api'],
+          cron: '0 9 1 * *', schedule: 'On day 1 of the month at 9:00 AM', repo: 'northwind/internal-tools',
+          prompt: 'Find docs pages that no longer match the code',
+          runs: [run('failed', 9 * 24 * HR), run('succeeded', 40 * 24 * HR)] })
       ]
     },
 

@@ -21,7 +21,8 @@ import type {
   AgentTimelineEvent,
   PanelPrefs,
   AwakeState,
-  AwakeConfig
+  AwakeConfig,
+  RoutinesSnapshot
 } from '../shared/types'
 
 const api = {
@@ -87,6 +88,12 @@ const api = {
   // Recent Claude lifecycle events (Events tab), newest first.
   getAgentTimeline: (paths: string[]): Promise<AgentTimelineEvent[]> =>
     ipcRenderer.invoke('sessions:timeline', paths),
+  // Cloud scheduled tasks ("routines") on the signed-in claude.ai account.
+  getRoutines: (): Promise<RoutinesSnapshot> => ipcRenderer.invoke('routines:get'),
+  // Open a scheduled task or one of its runs on claude.ai.
+  openClaudeUrl: (url: string): Promise<CommitPushResult> =>
+    ipcRenderer.invoke('actions:openClaudeUrl', url),
+
   // Terminals-panel preferences (notification routing + visibility).
   getPanelPrefs: (): Promise<PanelPrefs> => ipcRenderer.invoke('prefs:get'),
   setPanelPrefs: (patch: Partial<PanelPrefs>): Promise<PanelPrefs> =>

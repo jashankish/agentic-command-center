@@ -11,7 +11,10 @@ by a **local LLM** — so you can see what your agents have shipped at a glance.
 **terminals panel**, lists every open terminal with live Claude session states: sessions **blocked on
 a permission prompt or your reply flash**, and clicking one jumps straight to that window. A
 **"Looping now"** strip in that panel keeps every running `/loop` and scheduled (**cron**) session
-pinned in view, so long-running automations never slip off your radar. And an **awake** pill in the
+pinned in view, and its **Scheduled** tab pulls in the cloud scheduled tasks from
+[claude.ai/code/routines](https://claude.ai/code/routines) — what each runs, when it fires next,
+and how its last runs went — so long-running automations never slip off your radar, on this Mac or
+off it. And an **awake** pill in the
 window's bottom-right corner keeps the Mac awake — **lid closed included** — for exactly as long as
 you choose, so overnight agent runs don't stall when the laptop sleeps, then puts everything back.
 
@@ -95,7 +98,12 @@ rest keeps working.
   active **`/loop`** run and scheduled (**cron**) prompt, each flashing its live state, so
   long-running automations stay visible **between iterations**. Identified straight from the
   submitted prompt — and detected even **without the hooks**, since a loop usually outlives any
-  hook install.
+  hook install. A **cloud** run in flight joins the same strip.
+- **Scheduled tab** — the **cloud scheduled tasks** ("routines") on your claude.ai account, read
+  from the same listing [claude.ai/code/routines](https://claude.ai/code/routines) draws: on/off,
+  the schedule in words, the **next run** countdown, the repo, and a row of pips for how the **last
+  runs** ended (succeeded / failed / cancelled). A task mid-run says **running**; clicking any row
+  opens it on claude.ai, where editing and **Run now** live.
 
 **Keeping the Mac awake**
 - **Awake sessions** — a corner pill that keeps the Mac awake for a **set duration** (days / hours /
@@ -142,6 +150,7 @@ rest keeps working.
 | **Repo status / commit / push / fetch** | `git` on your `PATH`, plus your usual push auth (HTTPS credential helper or SSH key). |
 | **CI, PRs, issues, inbox, contribution graph** | [`gh`](https://cli.github.com) installed and signed in (`brew install gh && gh auth login`). |
 | **Claude usage bars + cost panel** | [Claude Code](https://claude.com/claude-code) installed and signed in on this machine. |
+| **Scheduled tab (cloud tasks)** | [Claude Code](https://claude.com/claude-code) signed in with a claude.ai account (the same token the quota bars use). Scheduled tasks need Pro, Max, Team, or Enterprise; with none on the account the tab just says so. |
 | **Terminals panel** | Terminal.app and/or iTerm2 running, plus a one-time macOS **Automation** consent per app. Exact session states are an *optional* one-click hook install from the panel. |
 | **Activity-feed AI summaries** | An Apple Silicon Mac on macOS 26+ with **Apple Intelligence** enabled — *optional*; without it the feed shows raw commit messages. |
 | **Awake sessions** | Nothing for the basic timer. To survive **closing the lid**, a one-time admin approval of the four-command `pmset` rule (**Set up…** in the popover). The tmux nudge needs [tmux](https://github.com/tmux/tmux) 3.0+; the agent-aware rules use the terminals panel's session detection. |
@@ -346,8 +355,11 @@ tab and iTerm2 session — with its title, repo, and what's running in it. It ex
 question at a glance: **which of my Claude sessions needs me right now?**
 
 <p align="center">
-  <img src="docs/screenshot-terminals.png" alt="Terminals panel listing open terminals with live Claude session states — needs-permission, your-turn, and working badges with the pending tool, telemetry chips, an Elsewhere section for tmux/IDE sessions, a glowing 'Looping now' strip surfacing active /loop and scheduled cron sessions with loop/cron badges and live states, preference toggles, and the exact-states hooks card" width="330" />
+  <img src="docs/screenshot-terminals.png" alt="Terminals panel listing open terminals with live Claude session states — needs-permission, your-turn, and working badges with the pending tool, telemetry chips, an Elsewhere section for tmux/IDE sessions, a glowing 'Looping now' strip surfacing active /loop, scheduled cron, and cloud runs with loop/cron/cloud badges and live states, preference toggles, and the exact-states hooks card" width="330" />
   <img src="docs/screenshot-terminals-events.png" alt="The terminals panel's Events tab — a newest-first timeline of agent lifecycle moments: session started, prompt submitted, asked to use a tool, turn finished, session ended" width="330" />
+</p>
+<p align="center">
+  <img src="docs/screenshot-terminals-scheduled.png" alt="The terminals panel's Scheduled tab — cloud scheduled tasks from claude.ai with an on/off dot, the schedule in words and a next-run countdown, repo and trigger chips, how the last run ended, a row of pips for recent run outcomes, one task shown running, a paused task, and the running task repeated in the Looping now strip with a cloud badge" width="330" />
 </p>
 
 - **Live Claude session badges.** Terminals running Claude Code show their state: **working**,
@@ -371,7 +383,21 @@ question at a glance: **which of my Claude sessions needs me right now?**
   guessed from tab titles. Because loops are long-lived and usually predate any hook install, the
   same tag is also re-derived from the **transcript — no hooks required**. Rows stay
   click-to-focus, tmux and IDE sessions included; the strip hides itself entirely when nothing is
-  looping.
+  looping. A **cloud** scheduled task that is mid-run joins the same strip with a green `cloud`
+  badge — the same automation, just running off this Mac — and clicking it opens that run on
+  claude.ai.
+- **Scheduled tab — your cloud routines.** `/loop` runs die with the terminal that started them;
+  **cloud scheduled tasks** don't, and until now they were invisible from here. The **Scheduled**
+  tab lists every task on your claude.ai account exactly as
+  [claude.ai/code/routines](https://claude.ai/code/routines) does, read from the same listing
+  endpoint with the OAuth token Claude Code already stores — no second sign-in, nothing written.
+  Each row carries an on/off dot, the schedule **in words** ("Every weekday at 8:00 AM", rendered
+  from the cron expression when the API doesn't phrase it), a **next run** countdown, the repo and
+  any non-schedule trigger (`github`, `api`), how the **last run ended**, and a row of pips for the
+  recent ones — green succeeded, red failed, grey cancelled. A task mid-run is bordered green and
+  badged **running**; a paused one dims and says **paused**. The tab header counts the tasks that
+  are switched on. Everything here is **read-only**: clicking a row opens that task (or its live
+  run) on claude.ai, where editing, pausing, and **Run now** belong.
 - **Inferred vs exact states.** Out of the box states are *inferred* from each session's transcript
   and process activity (drawn as dashed badges — right nearly always, but a guess). Click
   **"Enable exact states…"** in the panel's footer to install six Claude Code lifecycle hooks: the
@@ -651,6 +677,7 @@ token. Here is exactly what is read and how:
 | **GitHub contribution graph** | `gh api graphql` for `viewer.contributionsCollection` | `gh`'s own stored token | Yes, by `gh` |
 | **CI / PRs / issues / inbox** | `gh run list`, `gh pr list`, `gh issue list`, `gh search prs`, `gh api notifications` | `gh`'s own stored token | Yes, by `gh` |
 | **Claude quota bars** | HTTPS GET to Claude's OAuth **usage** endpoint (`api.anthropic.com/api/oauth/usage`) | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, one request |
+| **Cloud scheduled tasks** | HTTPS GET to Claude's own session listing (`claude.ai/v1/code/sessions`, filtered to trigger sessions) — the same one the routines page uses | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, up to two requests a minute |
 | **Claude cost & sessions & plans** | **Reading local files** in `~/.claude/projects/**/*.jsonl` and `~/.claude/plans/*.md` | None — local files only | **No** |
 | **Activity feed** | `git log` / `git show` per repo via `simple-git`, plus one-line commit **summaries from Apple's on-device foundation model** (bundled `commit-summarizer` helper) | None — on-device model | **No** |
 | **Dev servers** | `lsof` for listening TCP ports, mapped to repos by working directory | None | No |
@@ -699,6 +726,7 @@ rate-limited sources are polled gently:
 | Contribution graph | on day-rollover + ~every 10 min |
 | Activity feed | every 20s while open (and on re-show); summaries fill in as the on-device model finishes |
 | Awake sessions | countdown every 1s; **only while a session runs:** lid every 2s, network every 5s, deadline check every 15s, battery + throttled browsers every 60s; the agent watcher (when *Start automatically* is on) every 60s; launchd backstop every 60s |
+| Cloud scheduled tasks | every 60s while the panel is open, and on opening the **Scheduled** tab (1-min cache + 429 backoff in the main process) |
 | Terminals panel & session states | every 5s while the panel is open; every 15s for the chip/badge; **hook events push instantly** |
 
 `gh`-backed data is cached per repo (insights 5 min, inbox 2 min) to stay well under GitHub's rate
@@ -777,6 +805,7 @@ type-checked end to end.
 | `getStandup` | cross-repo commit digest (`standup.ts`) |
 | `getCommitFeed` / `toggleFeed` | activity-feed commits + on-device AI summaries / show-hide the docked feed window (`commitfeed.ts`, `applesummarizer.ts`, `index.ts`) |
 | `getTerminals` / `focusTerminal` / `toggleTerminals` | terminal enumeration + session states / tty-matched (and tmux-pane-aware) focus / show-hide the docked panel (`terminals.ts`, `agentsessions.ts`, `tmux.ts`, `index.ts`) |
+| `getRoutines` / `openClaudeUrl` | cloud scheduled tasks + their recent runs / open a task or run on claude.ai (`routines.ts`, `claudeauth.ts`, `actions.ts`) |
 | `getAgentTimeline` / `onSessionsUpdate` | recent agent lifecycle events / instant push when hook events land (`agentevents.ts`) |
 | `getHooksStatus` / `installHooks` / `uninstallHooks` | the opt-in exact-states hooks, incl. the per-tool-detail variant (`hooks-setup.ts`) |
 | `launchAgent` / `getPanelPrefs` / `setPanelPrefs` / `setBadge` | tracked Claude launch / panel preferences / dock badge (`actions.ts`, `store.ts`, `ipc.ts`) |
@@ -808,7 +837,13 @@ life and rides the existing session spreads to the panel's "Looping now" strip, 
 surfaced between iterations — and, because it's re-derived from the transcript too, is caught even
 with **no hooks installed**. A transcript write newer than a waiting event clears it back to
 *working* — so an answered permission prompt un-flashes immediately even though no hook fires for
-the answer itself. Sessions inside tmux get a fourth join (`tmux.ts`): pane tty → tmux session →
+the answer itself. A fourth, wholly independent layer sits beside them for work that isn't on this
+Mac at all: `routines.ts` lists the account's **cloud scheduled tasks** over HTTPS, matches each
+one's recent runs back to it by trigger id, and feeds both the Scheduled tab and the cloud rows of
+the "Looping now" strip; if Claude Code isn't signed in, the tab says so and every other layer
+carries on untouched.
+
+Sessions inside tmux get a fourth join (`tmux.ts`): pane tty → tmux session →
 attached client → the client's tab,
 with focus routed through `switch-client`/`select-window`/`select-pane` first. The same event
 stream feeds the panel's **Events** tab through a capped, duplicate-free timeline.
@@ -885,7 +920,9 @@ agentic-command-center/
 │   │   ├── inbox.ts            # notifications + your PRs via gh
 │   │   ├── contributions.ts    # contribution calendar via gh graphql
 │   │   ├── claude.ts           # per-project cost/sessions from ~/.claude transcripts
+│   │   ├── claudeauth.ts       # Claude Code's OAuth credentials (Keychain, then file fallback)
 │   │   ├── usage.ts            # Claude quota via the OAuth usage endpoint + credential watch
+│   │   ├── routines.ts         # cloud scheduled tasks + their runs, cron rendering, next-run clock
 │   │   ├── devservers.ts       # lsof dev-server detection + package.json scripts
 │   │   ├── procs.ts            # process table: foreground-per-tty, claude detection, lsof cwd
 │   │   ├── terminals.ts        # Terminal.app/iTerm2 enumeration + click-to-focus (AppleScript)
@@ -1130,6 +1167,28 @@ one of those signatures, and the tag is **sticky**: a `/loop` only re-injects it
 interval, so the strip keeps the session listed *between* iterations instead of flickering in and
 out. Each row flashes its live state (working / your turn / needs permission) and stays
 click-to-focus. The strip hides itself entirely when nothing is looping.
+
+**How does the Scheduled tab know about my cloud routines, and is it a second login?**
+No second login. It calls the same session listing that
+[claude.ai/code/routines](https://claude.ai/code/routines) and the Claude Code CLI use, filtered to
+*trigger* sessions, signed with the OAuth token Claude Code already keeps in your Keychain — the
+very token the quota bars use. Nothing is written, no task is ever created, edited, paused or
+fired from here, and the list is cached for a minute so the panel can poll it freely. If Claude
+Code isn't signed in (or the token has expired), the tab says so and tells you to run `claude`
+once; everything else in the panel keeps working.
+
+**Why does a task's schedule read differently here than on the web?**
+Because the app renders it from the task's cron expression when the listing doesn't send a phrase
+for it — "Every weekday at 8:00 AM", "At 10:17 AM and 10:17 PM, every day". The **next run**
+countdown is computed from the same expression in your Mac's local timezone, so a task whose cron
+is read in a different zone can be off by that offset; hover the schedule line to see the raw
+expression. Claude's own page is always the authority, which is why every row links to it.
+
+**The Scheduled tab says there are no tasks, but the web page shows some.**
+That listing endpoint is undocumented, so the app probes a few known query forms and keeps the one
+that answers; a server-side change can outrun it. The main process logs one line naming the fields
+it got back (`[routines] listing: …` — field names only, never a task's name or
+prompt), which is enough to see what moved.
 
 **Do loops show up without the exact-states hooks?**
 Yes. Loops are long-lived and the session is almost always started *before* you install the hooks,

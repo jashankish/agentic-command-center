@@ -1,22 +1,20 @@
-import { execFile } from 'child_process'
 import { watch, type FSWatcher } from 'fs'
-import { readFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
-import { promisify } from 'util'
 import type { ClaudeUsage, UsageWindow } from '../shared/types'
+import {
+  CREDENTIALS_FILE,
+  OAUTH_BETA,
+  credentialFingerprint,
+  isExpired,
+  readCredentials
+} from './claudeauth'
 import { redactError } from './redact'
-
-const execFileAsync = promisify(execFile)
 
 // Claude Code's `/usage` data comes from this undocumented OAuth endpoint. It is
 // authenticated with the same OAuth access token Claude Code stores in the macOS
 // Keychain. This is unofficial and may change — every failure degrades gracefully.
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
-const OAUTH_BETA = 'oauth-2025-04-20'
-
-// The Keychain generic-password item Claude Code writes its credentials to.
-const KEYCHAIN_SERVICE = 'Claude Code-credentials'
 
 const EMPTY: UsageWindow = { utilization: 0, resetsAt: null }
 
@@ -37,66 +35,9 @@ let inflight: Promise<ClaudeUsage> | null = null
 // user may be signing in to Claude Code right now.
 let lastResultHadError = false
 
-const CREDENTIALS_FILE = join(homedir(), '.claude', '.credentials.json')
 const CREDENTIAL_POLL_OK_MS = 60_000
 const CREDENTIAL_POLL_ERR_MS = 15_000
 const CREDENTIAL_DEBOUNCE_MS = 200
-
-interface OauthCreds {
-  accessToken: string
-  expiresAt?: number
-}
-
-/**
- * Read and parse Claude Code's OAuth credentials. Tries the macOS Keychain
- * first, then falls back to the file-based store `~/.claude/.credentials.json`
- * (used on some platforms/versions, and a safety net if an update moves the
- * credential out of the Keychain). The error surfaced names which path failed.
- */
-async function readCredentials(): Promise<OauthCreds> {
-  let parsed: Record<string, unknown> | undefined
-  let keychainError: unknown
-  try {
-    const { stdout } = await execFileAsync('/usr/bin/security', [
-      'find-generic-password',
-      '-s',
-      KEYCHAIN_SERVICE,
-      '-w'
-    ])
-    parsed = JSON.parse(stdout.trim())
-  } catch (err) {
-    keychainError = err
-    try {
-      const file = join(homedir(), '.claude', '.credentials.json')
-      parsed = JSON.parse(await readFile(file, 'utf8'))
-    } catch {
-      // Neither store worked — report the original Keychain failure, which is
-      // the more informative one on macOS.
-      throw new Error(`Keychain read failed: ${redactError(keychainError)}`)
-    }
-  }
-
-  if (!parsed) throw new Error('No Claude credentials found')
-  const oauth = (parsed.claudeAiOauth ?? parsed) as Record<string, unknown>
-  if (!oauth || typeof oauth.accessToken !== 'string') {
-    throw new Error('No Claude OAuth token found in credentials')
-  }
-  return {
-    accessToken: oauth.accessToken,
-    expiresAt: typeof oauth.expiresAt === 'number' ? oauth.expiresAt : undefined
-  }
-}
-
-/** Cheap fingerprint of the active OAuth token — used to detect /login and
- *  periodic refreshes without storing the token itself. */
-async function credentialFingerprint(): Promise<string | null> {
-  try {
-    const { accessToken, expiresAt } = await readCredentials()
-    return `${expiresAt ?? 0}:${accessToken.length}:${accessToken.slice(-8)}`
-  } catch {
-    return null
-  }
-}
 
 /** Drop cached usage so the next fetch re-reads credentials from Keychain/file. */
 export function invalidateUsageCache(): void {
@@ -147,11 +88,12 @@ export async function getClaudeUsage(): Promise<ClaudeUsage> {
 
 async function fetchUsage(): Promise<ClaudeUsage> {
   try {
-    const { accessToken, expiresAt } = await readCredentials()
+    const creds = await readCredentials()
+    const { accessToken } = creds
 
     // We don't implement token refresh — if Claude Code's token has expired, point
     // the user back to Claude Code (running it refreshes the Keychain token).
-    if (typeof expiresAt === 'number' && Date.now() > expiresAt) {
+    if (isExpired(creds)) {
       return { session: EMPTY, weekly: EMPTY, weeklyOpus: EMPTY, error: 'stale' }
     }
 

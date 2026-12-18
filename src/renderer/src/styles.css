@@ -2618,3 +2618,127 @@ a.feed-hash:hover {
   color: var(--red);
   font-size: 9.5px;
 }
+
+/* Scheduled tasks (claude.ai/code/routines) */
+.term-tab-count {
+  margin-left: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #0b1220;
+  background: var(--accent);
+  border-radius: 7px;
+  padding: 0 5px;
+  vertical-align: 1px;
+}
+
+.rt-entry {
+  border-left: 2px solid transparent;
+}
+
+.rt-entry.rt-running {
+  border-left-color: var(--green);
+  background: rgba(54, 211, 153, 0.05);
+}
+
+.rt-entry.rt-paused .term-title {
+  color: var(--muted);
+}
+
+.rt-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.rt-dot.on {
+  background: var(--accent);
+  box-shadow: 0 0 7px rgba(106, 168, 255, 0.6);
+}
+
+.rt-dot.off {
+  background: var(--faint);
+}
+
+.rt-state-off {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--muted);
+  background: var(--glass);
+  border: 1px solid var(--hairline-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.rt-chip-api,
+.rt-chip-github,
+.rt-chip-other {
+  color: var(--accent);
+}
+
+.rt-last {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rt-last-succeeded {
+  color: var(--green);
+}
+
+.rt-last-failed {
+  color: var(--red);
+}
+
+.rt-last-running {
+  color: var(--accent);
+}
+
+/* Recent runs as a row of pips, newest first — the panel's tiny History. */
+.rt-history {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.rt-pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--faint);
+}
+
+.rt-pip-succeeded {
+  background: var(--green);
+}
+
+.rt-pip-failed {
+  background: var(--red);
+}
+
+.rt-pip-cancelled {
+  background: var(--gray);
+}
+
+.rt-pip-running {
+  background: var(--accent);
+  animation: term-flash-amber 1.8s ease-in-out infinite;
+}
+
+.rt-foot {
+  padding: 8px 14px 2px;
+  font-size: 9.5px;
+  color: var(--faint);
+  text-align: right;
+}
+
+/* A cloud run in the "Looping now" strip reads as the off-machine sibling of
+   a local /loop: same flash, its own badge colour. */
+.loop-kind-cloud {
+  color: #0b1220;
+  background: var(--green);
+  box-shadow: 0 0 9px rgba(54, 211, 153, 0.5);
+}

@@ -496,3 +496,65 @@ export interface AwakeState {
    *  pid); this copy is passive and changes nothing. */
   managedElsewhere: number | null
 }
+
+// ---------- Cloud scheduled tasks (claude.ai/code/routines) ----------
+
+/** Why a scheduled task fires: a cron schedule, an inbound API call, or a
+ *  GitHub repository event. A task can carry more than one. */
+export type RoutineTriggerKind = 'schedule' | 'api' | 'github' | 'other'
+
+/** How a finished cloud run ended, in Claude's own vocabulary. */
+export type RoutineRunOutcome = 'succeeded' | 'failed' | 'cancelled' | 'running' | 'unknown'
+
+/** One run of a scheduled task — a cloud session, shown under History on the web. */
+export interface RoutineRun {
+  sessionId: string
+  outcome: RoutineRunOutcome
+  /** ISO timestamp the run started, or null when the API omits one. */
+  startedAt: string | null
+  /** ISO timestamp of the run's last activity, or null. */
+  updatedAt: string | null
+  /** Deep link to the run's session on claude.ai, or null. */
+  url: string | null
+}
+
+/** A scheduled task as the routines page lists it, plus what we can tell about
+ *  its runs. Everything beyond id/name is best-effort: the listing endpoint is
+ *  undocumented, so each field degrades to null rather than failing the panel. */
+export interface CloudRoutine {
+  /** Trigger id — stable, and what the web URL is keyed on. */
+  id: string
+  name: string
+  /** True while the task is switched on; paused tasks keep their config. */
+  enabled: boolean
+  triggers: RoutineTriggerKind[]
+  /** Raw 5-field cron expression when the task has a schedule, else null. */
+  cron: string | null
+  /** Human schedule summary (from the API when it sends one, otherwise
+   *  rendered from `cron`), e.g. "Every day at 9:17 AM". */
+  schedule: string | null
+  /** IANA timezone the schedule is read in, when the API reports one. */
+  timezone: string | null
+  /** ISO timestamp of the next scheduled fire, or null when unknown/paused. */
+  nextRunAt: string | null
+  /** First line of the task's prompt — what the run is told to do. */
+  prompt: string | null
+  /** Repository the task runs against (owner/name), when it names one. */
+  repo: string | null
+  /** The task's own page on claude.ai. */
+  url: string
+  /** Most recent runs, newest first (as many as the listing exposes). */
+  runs: RoutineRun[]
+  /** Set while one of this task's runs is live right now. */
+  running: boolean
+}
+
+export interface RoutinesSnapshot {
+  routines: CloudRoutine[]
+  /** False when Claude Code isn't signed in, or the endpoint can't be reached. */
+  available: boolean
+  /** ISO timestamp this snapshot was fetched, or null when it never succeeded. */
+  fetchedAt: string | null
+  /** 'stale' when Claude Code's token expired, otherwise a redacted message. */
+  error?: string
+}

@@ -5,6 +5,7 @@ import { initAgentEvents } from './agentevents'
 import { registerIpc } from './ipc'
 import { invalidateTerminalsCache } from './terminals'
 import { initUsageCredentialWatch } from './usage'
+import { invalidateRoutinesCache } from './routines'
 import { initAwake } from './awake'
 import { safeSend } from './safesend'
 
@@ -250,9 +251,11 @@ app.whenReady().then(() => {
   })
 
   // Claude Code writes a fresh OAuth token to Keychain (or .credentials.json)
-  // on /login and on periodic refresh — invalidate the usage cache and push so
-  // the quota bars recover without waiting for the 2-minute TTL.
+  // on /login and on periodic refresh — invalidate the caches that depend on it
+  // and push, so the quota bars and the scheduled-task list recover without
+  // waiting for their TTLs.
   initUsageCredentialWatch(() => {
+    invalidateRoutinesCache()
     for (const w of BrowserWindow.getAllWindows()) {
       safeSend(w, 'usage:update')
     }

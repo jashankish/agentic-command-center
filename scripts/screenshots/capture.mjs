@@ -61,6 +61,8 @@ window.api = (function () {
     getTerminals: async () => D.terminals,
     getAgentTimeline: async () => D.timeline,
     getHooksStatus: async () => D.hooks,
+    getRoutines: async () => D.routines,
+    openClaudeUrl: async () => ok,
     getPanelPrefs: async () => prefs,
     setPanelPrefs: async (patch) => (prefs = Object.assign({}, prefs, patch)),
     installHooks: async (d) => Object.assign({}, D.hooks, { installed: true, detailed: !!d }),
@@ -138,7 +140,9 @@ const SHOTS = [
   { file: 'screenshot-awake-settings.png', width: 760, waitFor: '.card', element: '.awake',
     prep: async (p) => { await p.click('.awake-pill'); await p.click('.awake-gear'); await p.waitForSelector('.awake-settings') } },
   { file: 'screenshot-terminals-events.png', width: 360, hash: '#terminals', waitFor: '.term-entry', element: '.term-window',
-    prep: async (p) => { await p.click('button.term-tab >> text=Events'); await p.waitForSelector('.tl-entry') } }
+    prep: async (p) => { await p.click('button.term-tab >> text=Events'); await p.waitForSelector('.tl-entry') } },
+  { file: 'screenshot-terminals-scheduled.png', width: 360, hash: '#terminals', waitFor: '.term-entry', element: '.term-window',
+    prep: async (p) => { await p.click('button.term-tab >> text=Scheduled'); await p.waitForSelector('.rt-entry') } }
 ]
 
 async function main() {
