@@ -93,10 +93,9 @@ rest keeps working.
   sessions **flash**, a red **"waiting on you"** chip + dock badge + native notification route the
   attention, and clicking an entry **jumps straight to that terminal**. Optional one-click
   **Claude Code hooks** upgrade states from inferred to exact, updating instantly.
-- **Scheduled tab** — the **cloud scheduled tasks** ("routines") on your claude.ai account, read
-  from the same listing [claude.ai/code/routines](https://claude.ai/code/routines) draws: on/off,
-  the schedule in words, the **next run** countdown, the repo, and a row of pips for how the **last
-  runs** ended (succeeded / failed / cancelled). A task mid-run says **running** and turns the
+- **Scheduled tab** — the **runs of your cloud scheduled tasks** ("routines"), grouped one row per
+  task: how the **last run** ended and a row of pips for the runs before it (succeeded / failed /
+  cancelled). A task mid-run says **running** and turns the
   tab's badge into a pulsing green count, so the panel answers "is anything running?" from the
   header alone; clicking any row opens it on claude.ai, where editing and **Run now** live.
 
@@ -354,7 +353,7 @@ question at a glance: **which of my Claude sessions needs me right now?**
   <img src="docs/screenshot-terminals-events.png" alt="The terminals panel's Events tab — a newest-first timeline of agent lifecycle moments: session started, prompt submitted, asked to use a tool, turn finished, session ended" width="330" />
 </p>
 <p align="center">
-  <img src="docs/screenshot-terminals-scheduled.png" alt="The terminals panel's Scheduled tab — cloud scheduled tasks from claude.ai with an on/off dot, the schedule in words and a next-run countdown, repo and trigger chips, how the last run ended, a row of pips for recent run outcomes, one task shown running, and a paused task" width="330" />
+  <img src="docs/screenshot-terminals-scheduled.png" alt="The terminals panel's Scheduled tab — one row per cloud scheduled task, each showing how its last run ended, a row of pips for the runs before it, and one task shown running right now" width="330" />
 </p>
 
 - **Live Claude session badges.** Terminals running Claude Code show their state: **working**,
@@ -369,9 +368,8 @@ question at a glance: **which of my Claude sessions needs me right now?**
   native notification fires when a session starts waiting for permission — plus one nudge if it's
   still waiting five minutes later.
 - **Scheduled tab — your cloud routines.** Recurring work lives in the cloud now, so that is
-  where the panel reads it from. The **Scheduled** tab lists every task on your claude.ai
-  account exactly as
-  [claude.ai/code/routines](https://claude.ai/code/routines) does, read from the same listing
+  where the panel reads it from. The **Scheduled** tab groups the recent runs on your claude.ai
+  account by the task that started them, read from the same listing
   endpoint with the OAuth token Claude Code already stores — no second sign-in, nothing written.
   Each row carries an on/off dot, the schedule **in words** ("Every weekday at 8:00 AM", rendered
   from the cron expression when the API doesn't phrase it), a **next run** countdown, the repo and
@@ -661,7 +659,7 @@ token. Here is exactly what is read and how:
 | **GitHub contribution graph** | `gh api graphql` for `viewer.contributionsCollection` | `gh`'s own stored token | Yes, by `gh` |
 | **CI / PRs / issues / inbox** | `gh run list`, `gh pr list`, `gh issue list`, `gh search prs`, `gh api notifications` | `gh`'s own stored token | Yes, by `gh` |
 | **Claude quota bars** | HTTPS GET to Claude's OAuth **usage** endpoint (`api.anthropic.com/api/oauth/usage`) | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, one request |
-| **Cloud scheduled tasks** | HTTPS GET to Claude's own session listing (`api.anthropic.com/v1/code/sessions`, filtered to trigger sessions) — the same listing the routines page shows | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, up to two requests a minute |
+| **Cloud scheduled tasks** | One HTTPS GET to Claude's own session listing (`api.anthropic.com/v1/code/sessions?only_trigger_sessions=true`, with `anthropic-version`) — the recent runs of your scheduled tasks, grouped by task | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, up to two requests a minute |
 | **Claude cost & sessions & plans** | **Reading local files** in `~/.claude/projects/**/*.jsonl` and `~/.claude/plans/*.md` | None — local files only | **No** |
 | **Activity feed** | `git log` / `git show` per repo via `simple-git`, plus one-line commit **summaries from Apple's on-device foundation model** (bundled `commit-summarizer` helper) | None — on-device model | **No** |
 | **Dev servers** | `lsof` for listening TCP ports, mapped to repos by working directory | None | No |
@@ -1139,12 +1137,11 @@ transcript advances the moment Claude continues — the app watches for that wri
 state back to *working* immediately.
 
 **How does the Scheduled tab know about my cloud routines, and is it a second login?**
-No second login. It calls the same session listing that
-[claude.ai/code/routines](https://claude.ai/code/routines) and the Claude Code CLI use, filtered to
-*trigger* sessions, signed with the OAuth token Claude Code already keeps in your Keychain — the
-very token the quota bars use. It talks to `api.anthropic.com`, not to `claude.ai`: the browser
-host sits behind a bot challenge that answers any non-browser client with a 403 whether or not
-you are signed in, so the app uses the host that actually accepts a token.
+No second login. It calls the same session listing the Claude Code CLI uses, filtered to *trigger*
+sessions, signed with the OAuth token Claude Code already keeps in your Keychain — the very token
+the quota bars use. It talks to `api.anthropic.com`, not to `claude.ai`: the browser host sits
+behind a bot challenge that answers any non-browser client with a 403 whether or not you are
+signed in, so the app uses the host that actually accepts a token.
 Nothing is written, no task is ever created, edited, paused or
 fired from here, and the list is cached for a minute so the panel can poll it freely. If Claude
 Code isn't signed in (or the token has expired), the tab says so and tells you to run `claude`
@@ -1156,6 +1153,16 @@ for it — "Every weekday at 8:00 AM", "At 10:17 AM and 10:17 PM, every day". Th
 countdown is computed from the same expression in your Mac's local timezone, so a task whose cron
 is read in a different zone can be off by that offset; hover the schedule line to see the raw
 expression. Claude's own page is always the authority, which is why every row links to it.
+
+**Why doesn't the Scheduled tab show each task's schedule or next run?**
+Because the listing it can reach doesn't carry them. That listing returns the *runs* of your
+scheduled tasks — each tagged with the task that started it, its status and its timestamps — while
+the cron expression, the on/off switch and the next fire time live on the task record, at a path
+`api.anthropic.com` answers with 404 and `claude.ai` will not answer at all (see the bot-challenge
+answer below). So the tab shows what it can see — which tasks have run, how those runs ended, and
+what is running right now — and does not invent the rest. Open any row to see the full task on
+claude.ai. One consequence worth knowing: the panel reads one page of recent runs, so a task that
+hasn't run lately may not appear until it does.
 
 **The Scheduled tab says it's blocked by a browser check — am I logged out?**
 No. That message means a host answered with `403 cf-mitigated: challenge`, Cloudflare's bot

@@ -214,25 +214,20 @@ export function buildData() {
       ]
     },
 
-    // Cloud scheduled tasks ("routines") on the signed-in claude.ai account.
+    // Runs of cloud scheduled tasks on the signed-in claude.ai account. The
+    // listing the app reads carries runs, not task records, so these fixtures
+    // deliberately carry no cron, schedule text or next-run time either — the
+    // screenshots must show what the panel can actually show.
     routines: {
       available: true, fetchedAt: ago(42 * 1000),
       routines: [
-        routine({ id: 'trg-nightly-deps', name: 'payments-api dependency sweep', cron: '17 2 * * *',
-          schedule: 'Every day at 2:17 AM', next: 4 * HR + 10 * MIN, repo: 'northwind/payments-api',
-          prompt: 'Check for outdated dependencies and open one PR per safe upgrade',
+        routine({ id: 'trg-nightly-deps', name: 'payments-api dependency sweep',
           running: true, runs: [run('running', 6 * MIN), run('succeeded', 24 * HR), run('succeeded', 48 * HR), run('failed', 72 * HR)] }),
-        routine({ id: 'trg-flaky-tests', name: 'data-pipeline flaky test digest', cron: '0 8 * * 1-5',
-          schedule: 'Every weekday at 8:00 AM', next: 9 * HR + 25 * MIN, repo: 'northwind/data-pipeline',
-          prompt: 'Summarize which tests failed intermittently in the last 24 hours',
+        routine({ id: 'trg-flaky-tests', name: 'data-pipeline flaky test digest',
           runs: [run('succeeded', 3 * HR), run('succeeded', 27 * HR), run('cancelled', 51 * HR)] }),
-        routine({ id: 'trg-release-notes', name: 'design-system release notes', triggers: ['schedule', 'github'],
-          cron: '0 18 * * 5', schedule: 'Every Friday at 6:00 PM', next: 25 * HR, repo: 'northwind/design-system',
-          prompt: 'Draft release notes from the merged PRs of this week',
+        routine({ id: 'trg-release-notes', name: 'design-system release notes',
           runs: [run('succeeded', 6 * 24 * HR), run('succeeded', 13 * 24 * HR)] }),
-        routine({ id: 'trg-docs-audit', name: 'internal-tools docs audit', enabled: false, triggers: ['api'],
-          cron: '0 9 1 * *', schedule: 'On day 1 of the month at 9:00 AM', repo: 'northwind/internal-tools',
-          prompt: 'Find docs pages that no longer match the code',
+        routine({ id: 'trg-docs-audit', name: 'internal-tools docs audit',
           runs: [run('failed', 9 * 24 * HR), run('succeeded', 40 * 24 * HR)] })
       ]
     },
