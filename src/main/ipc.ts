@@ -11,6 +11,7 @@ import {
   openInTerminal,
   revealInFinder,
   openRemote,
+  openClaudeUrl,
   runScript,
   launchAgent
 } from './actions'
@@ -23,6 +24,7 @@ import { getCommitFeed } from './commitfeed'
 import { getTerminals, focusTerminal, activateHostApp } from './terminals'
 import { getHooksStatus, installHooks, uninstallHooks } from './hooks-setup'
 import { getAgentTimeline } from './agentevents'
+import { getRoutines } from './routines'
 import {
   listRepos,
   addRepo,
@@ -70,6 +72,7 @@ export function registerIpc(): void {
   ipcMain.handle('actions:openRemote', (_e, p: string) => openRemote(p))
   ipcMain.handle('actions:runScript', (_e, p: string, name: string) => runScript(p, name))
   ipcMain.handle('actions:launchAgent', (_e, p: string) => launchAgent(p))
+  ipcMain.handle('actions:openClaudeUrl', (_e, url: string) => openClaudeUrl(String(url)))
 
   ipcMain.handle('contrib:get', () => getContributions())
   ipcMain.handle('usage:get', () => getClaudeUsage())
@@ -100,6 +103,10 @@ export function registerIpc(): void {
           : (paths.find((r) => ev.cwd === r || ev.cwd!.startsWith(r + '/')) ?? null)
     }))
   )
+
+  // Cloud scheduled tasks from claude.ai — read-only; starting or editing a run
+  // stays on the web, where the account's own confirmations live.
+  ipcMain.handle('routines:get', () => getRoutines())
 
   ipcMain.handle('terminals:activateApp', (_e, host: string) => activateHostApp(String(host)))
 

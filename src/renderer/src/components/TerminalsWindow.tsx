@@ -3,13 +3,16 @@ import { useCallback, useEffect, useState } from 'react'
 import type {
   AgentSessionState,
   AgentTimelineEvent,
+  CloudRoutine,
   HooksStatus,
   PanelPrefs,
+  RoutineRunOutcome,
+  RoutinesSnapshot,
   TerminalEntry,
   TerminalsSnapshot,
   UnboundSession
 } from '../../../shared/types'
-import { relFromIso } from '../lib/format'
+import { relFromIso, relToIso } from '../lib/format'
 
 const STATE_LABEL: Record<AgentSessionState['state'], string> = {
   permission: 'needs permission',
@@ -94,54 +97,6 @@ function AgentChips({ agent }: { agent: AgentSessionState }): JSX.Element | null
   )
 }
 
-const AUTOMATION_LABEL: Record<NonNullable<AgentSessionState['automation']>, string> = {
-  loop: 'loop',
-  cron: 'cron'
-}
-
-/** One row of the automations strip: the place, what kind of automation drives
- *  it, and the live state — flashing so a long-running loop stays noticeable. */
-interface StripItem {
-  key: string
-  agent: AgentSessionState
-  place: string | null
-  onClick: (() => void) | undefined
-}
-
-/** The pop-out feed pinned beneath the terminal list: every active session
- *  driven by a /loop run or a scheduled (cron) prompt, kept in view and
- *  flashing its current status. Hidden entirely when nothing is looping. */
-function AutomationStrip({ items }: { items: StripItem[] }): JSX.Element | null {
-  if (items.length === 0) return null
-  return (
-    <div className="loop-strip">
-      <div className="loop-strip-head">
-        <span className="loop-strip-dot" />
-        <span className="loop-strip-title">Looping now</span>
-        <span className="loop-strip-count">{items.length}</span>
-      </div>
-      {items.map((it) => (
-        <div
-          key={it.key}
-          className={`loop-row loop-row-${it.agent.state} ${it.onClick ? 'term-clickable' : ''}`}
-          onClick={it.onClick}
-          title={it.onClick ? 'Jump to this terminal' : undefined}
-        >
-          <span className={`loop-kind loop-kind-${it.agent.automation}`}>
-            {AUTOMATION_LABEL[it.agent.automation!]}
-          </span>
-          <span className="loop-place">{it.place ?? 'claude'}</span>
-          <span
-            className={`term-state term-state-${it.agent.state} conf-${it.agent.confidence}`}
-          >
-            {STATE_LABEL[it.agent.state]}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function EntryRow({
   entry,
   onFocus
@@ -211,6 +166,85 @@ function UnboundRow({
       <SessionMeta agent={session} />
       <div className="term-entry-meta">
         <AgentChips agent={session} />
+      </div>
+    </div>
+  )
+}
+
+const OUTCOME_LABEL: Record<RoutineRunOutcome, string> = {
+  succeeded: 'succeeded',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  running: 'running',
+  unknown: 'ran'
+}
+
+const TRIGGER_LABEL: Record<CloudRoutine['triggers'][number], string> = {
+  schedule: 'schedule',
+  api: 'api',
+  github: 'github',
+  other: 'trigger'
+}
+
+/** One cloud scheduled task: whether it is on, when it next fires, how its last
+ *  runs went, and whether one is running right now. Clicking opens the task on
+ *  claude.ai, where editing and "Run now" live. */
+function RoutineRow({
+  routine,
+  onOpen
+}: {
+  routine: CloudRoutine
+  onOpen: (url: string) => void
+}): JSX.Element {
+  const last = routine.runs[0] ?? null
+  const next = routine.enabled ? relToIso(routine.nextRunAt) : null
+  return (
+    <div
+      className={`term-entry rt-entry ${routine.running ? 'rt-running' : ''} ${
+        routine.enabled ? '' : 'rt-paused'
+      } term-clickable`}
+      onClick={() => onOpen(routine.url)}
+      title="Open this scheduled task on claude.ai"
+    >
+      <div className="term-entry-top">
+        <span className={`rt-dot ${routine.enabled ? 'on' : 'off'}`} />
+        <span className="term-title">{routine.name}</span>
+        {routine.running ? (
+          <span className="term-state term-state-working conf-event">running</span>
+        ) : (
+          !routine.enabled && <span className="rt-state-off">paused</span>
+        )}
+      </div>
+      {routine.schedule && (
+        <p className="term-task" title={routine.cron ?? undefined}>
+          {routine.schedule}
+          {next ? ` · next ${next}` : ''}
+        </p>
+      )}
+      <div className="term-entry-meta">
+        {/* The schedule line already says it fires on a schedule — chips are
+            for the triggers that line can't show. */}
+        {routine.triggers
+          .filter((t) => t !== 'schedule')
+          .map((t) => (
+            <span key={t} className={`term-chip rt-chip-${t}`}>
+              {TRIGGER_LABEL[t]}
+            </span>
+          ))}
+        {routine.repo && <span className="term-chip">{routine.repo}</span>}
+        {last && (
+          <span className={`rt-last rt-last-${last.outcome}`}>
+            {last.outcome === 'running' ? 'started' : `last ${OUTCOME_LABEL[last.outcome]}`}
+            {relFromIso(last.startedAt) ? ` ${relFromIso(last.startedAt)}` : ''}
+          </span>
+        )}
+        {routine.runs.length > 1 && (
+          <span className="rt-history" title="Recent runs, newest first">
+            {routine.runs.map((r) => (
+              <span key={r.sessionId} className={`rt-pip rt-pip-${r.outcome}`} />
+            ))}
+          </span>
+        )}
       </div>
     </div>
   )
@@ -385,7 +419,8 @@ function PrefsRow({
 export default function TerminalsWindow(): JSX.Element {
   const [snap, setSnap] = useState<TerminalsSnapshot | null>(null)
   const [events, setEvents] = useState<AgentTimelineEvent[]>([])
-  const [view, setView] = useState<'terminals' | 'events'>('terminals')
+  const [routines, setRoutines] = useState<RoutinesSnapshot | null>(null)
+  const [view, setView] = useState<'terminals' | 'events' | 'routines'>('terminals')
   const [loading, setLoading] = useState(true)
   const [toast, setToast] = useState<string | null>(null)
   const [hooks, setHooks] = useState<HooksStatus | null>(null)
@@ -428,6 +463,26 @@ export default function TerminalsWindow(): JSX.Element {
     setPrefs(await window.api.setPanelPrefs(patch))
   }, [])
 
+  // Cloud scheduled tasks come from claude.ai rather than from this Mac, so
+  // they refresh on their own slower cadence (the main process caches them for
+  // a minute either way).
+  const loadRoutines = useCallback(async () => {
+    try {
+      setRoutines(await window.api.getRoutines())
+    } catch {
+      // Panel keeps working without the cloud list.
+    }
+  }, [])
+
+  const handleOpenRoutine = useCallback(async (url: string) => {
+    const r = await window.api.openClaudeUrl(url)
+    if (!r.success) {
+      const msg = r.error ?? 'Could not open that link.'
+      setToast(msg)
+      window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 3500)
+    }
+  }, [])
+
   const handleActivateHost = useCallback(async (host: string) => {
     const r = await window.api.activateHostApp(host)
     if (!r.success) {
@@ -441,6 +496,19 @@ export default function TerminalsWindow(): JSX.Element {
     window.api.getHooksStatus().then(setHooks)
     window.api.getPanelPrefs().then(setPrefs)
   }, [])
+
+  useEffect(() => {
+    void loadRoutines()
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadRoutines()
+    }, 60_000)
+    return () => window.clearInterval(poll)
+  }, [loadRoutines])
+
+  // Opening the tab should show something current, not a minute-old list.
+  useEffect(() => {
+    if (view === 'routines') void loadRoutines()
+  }, [view, loadRoutines])
 
   // Hook events push state changes instantly — refresh without waiting a poll.
   useEffect(() => window.api.onSessionsUpdate(() => void load()), [load])
@@ -484,33 +552,13 @@ export default function TerminalsWindow(): JSX.Element {
   const waiting =
     allEntries.filter((e) => isWaiting(e.agent)).length +
     unbound.filter((s) => isWaiting(s)).length
+  const cloudTasks = routines?.routines ?? []
+  const runningRoutines = cloudTasks.filter((r) => r.running)
+  const scheduledOn = cloudTasks.filter((r) => r.enabled).length
   const denied: string[] = []
   if (snap?.automation.terminal === 'denied') denied.push('Terminal')
   if (snap?.automation.iterm === 'denied') denied.push('iTerm2')
   const empty = !loading && entries.length === 0 && unbound.length === 0
-
-  // The automations pop-out draws from everything (independent of the plain-tab
-  // visibility pref): enumerable tabs focus on click; tmux/elsewhere sessions
-  // bring their host app forward when we know it.
-  const automationItems: StripItem[] = [
-    ...allEntries
-      .filter((e) => e.agent?.automation)
-      .map((e) => ({
-        key: `e-${e.app}-${e.windowId}-${e.tabIndex}-${e.tty ?? 'no-tty'}`,
-        agent: e.agent!,
-        place: lastSegment(e.repoPath) ?? lastSegment(e.agent!.cwd ?? e.cwd),
-        onClick: e.tty ? () => handleFocus(e) : undefined
-      })),
-    ...unbound
-      .filter((s) => s.automation)
-      .map((s) => ({
-        key: `u-${s.pid}`,
-        agent: s,
-        place: lastSegment(s.repoPath ?? s.cwd),
-        onClick:
-          s.host && s.host !== 'tmux' ? () => handleActivateHost(s.host!) : undefined
-      }))
-  ]
 
   return (
     <div className="term-window">
@@ -527,6 +575,27 @@ export default function TerminalsWindow(): JSX.Element {
             onClick={() => setView('events')}
           >
             Events
+          </button>
+          <button
+            className={`term-tab ${view === 'routines' ? 'active' : ''}`}
+            onClick={() => setView('routines')}
+            title="Cloud scheduled tasks on your claude.ai account"
+          >
+            Scheduled
+            {/* A live run is the thing worth glancing at, so it takes the
+                badge and pulses green; otherwise it counts what is switched on. */}
+            {(runningRoutines.length > 0 || scheduledOn > 0) && (
+              <span
+                className={`term-tab-count ${runningRoutines.length > 0 ? 'running' : ''}`}
+                title={
+                  runningRoutines.length > 0
+                    ? `${runningRoutines.length} running right now`
+                    : `${scheduledOn} scheduled task${scheduledOn === 1 ? '' : 's'} switched on`
+                }
+              >
+                {runningRoutines.length > 0 ? runningRoutines.length : scheduledOn}
+              </span>
+            )}
           </button>
           {waiting > 0 && <span className="term-wait-badge">{waiting} waiting on you</span>}
         </div>
@@ -578,6 +647,47 @@ export default function TerminalsWindow(): JSX.Element {
           </>
         )}
 
+        {view === 'routines' && (
+          <>
+            {!routines && (
+              <div className="feed-loading">
+                <span className="feed-dot" />
+                <span className="feed-dot" />
+                <span className="feed-dot" />
+              </div>
+            )}
+            {routines?.error === 'stale' && (
+              <div className="term-notice">
+                Claude Code&apos;s sign-in has expired — run <code>claude</code> once to refresh
+                it, and your scheduled tasks will appear here.
+              </div>
+            )}
+            {routines && !routines.available && routines.error !== 'stale' && (
+              <div className="term-notice">
+                Could not reach claude.ai for your scheduled tasks. {routines.error}
+              </div>
+            )}
+            {routines?.available && cloudTasks.length === 0 && (
+              <div className="feed-empty">
+                No scheduled tasks on this account. Create one with <code>/schedule</code>, or on
+                claude.ai/code/routines.
+              </div>
+            )}
+            {cloudTasks.map((r) => (
+              <RoutineRow key={r.id} routine={r} onOpen={handleOpenRoutine} />
+            ))}
+            {routines?.fetchedAt && cloudTasks.length > 0 && (
+              <div className="rt-foot">
+                {runningRoutines.length > 0
+                  ? `${runningRoutines.length} running now · `
+                  : ''}
+                synced {relFromIso(routines.fetchedAt)}
+                {routines.error ? ' · refresh failed' : ''}
+              </div>
+            )}
+          </>
+        )}
+
         {view === 'events' && (
           <>
             {!loading && events.length === 0 && (
@@ -594,7 +704,6 @@ export default function TerminalsWindow(): JSX.Element {
       </div>
 
       <div className="term-footer">
-        <AutomationStrip items={automationItems} />
         {prefs && <PrefsRow prefs={prefs} onPatch={handlePatchPrefs} />}
         {hooks && (
           <HooksCard

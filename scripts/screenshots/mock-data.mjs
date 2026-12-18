@@ -92,13 +92,23 @@ const dirOf = (n) => repoSpecs.find((r) => r.name === n).dir
 const agentState = (o) => ({
   sessionId: o.sid, state: o.state, confidence: o.conf || 'event', since: o.since,
   detail: o.detail, model: o.model, permissionMode: o.mode || 'default',
-  title: o.title, lastPrompt: o.prompt, pid: o.pid, tty: o.tty, cwd: o.cwd, repoPath: o.repo,
-  automation: o.automation
+  title: o.title, lastPrompt: o.prompt, pid: o.pid, tty: o.tty, cwd: o.cwd, repoPath: o.repo
 })
 const terminalEntry = (o) => ({
   app: o.app, windowId: o.win, tabIndex: o.tab, tty: o.tty, title: o.title,
   command: o.cmd, cwd: o.cwd, repoPath: o.repo, busy: o.busy, agent: o.agent || null, tmux: o.tmux
 })
+const run = (outcome, dms) => ({
+  sessionId: `run-${outcome}-${dms}`, outcome, startedAt: ago(dms), updatedAt: ago(dms),
+  url: 'https://claude.ai/code/session/00000000-0000-4000-8000-000000000000'
+})
+const routine = (o) => ({
+  id: o.id, name: o.name, enabled: o.enabled !== false, triggers: o.triggers || ['schedule'],
+  cron: o.cron || null, schedule: o.schedule || null, timezone: 'America/New_York',
+  nextRunAt: o.next ? ahead(o.next) : null, prompt: o.prompt || null, repo: o.repo || null,
+  url: `https://claude.ai/code/routines/${o.id}`, runs: o.runs || [], running: !!o.running
+})
+
 const tlEvent = (kind, sid, repo, dms, extra) =>
   Object.assign({ ts: ago(dms), sessionId: sid, kind, cwd: repo, repoPath: repo }, extra || {})
 
@@ -204,18 +214,40 @@ export function buildData() {
       ]
     },
 
+    // Cloud scheduled tasks ("routines") on the signed-in claude.ai account.
+    routines: {
+      available: true, fetchedAt: ago(42 * 1000),
+      routines: [
+        routine({ id: 'trg-nightly-deps', name: 'payments-api dependency sweep', cron: '17 2 * * *',
+          schedule: 'Every day at 2:17 AM', next: 4 * HR + 10 * MIN, repo: 'northwind/payments-api',
+          prompt: 'Check for outdated dependencies and open one PR per safe upgrade',
+          running: true, runs: [run('running', 6 * MIN), run('succeeded', 24 * HR), run('succeeded', 48 * HR), run('failed', 72 * HR)] }),
+        routine({ id: 'trg-flaky-tests', name: 'data-pipeline flaky test digest', cron: '0 8 * * 1-5',
+          schedule: 'Every weekday at 8:00 AM', next: 9 * HR + 25 * MIN, repo: 'northwind/data-pipeline',
+          prompt: 'Summarize which tests failed intermittently in the last 24 hours',
+          runs: [run('succeeded', 3 * HR), run('succeeded', 27 * HR), run('cancelled', 51 * HR)] }),
+        routine({ id: 'trg-release-notes', name: 'design-system release notes', triggers: ['schedule', 'github'],
+          cron: '0 18 * * 5', schedule: 'Every Friday at 6:00 PM', next: 25 * HR, repo: 'northwind/design-system',
+          prompt: 'Draft release notes from the merged PRs of this week',
+          runs: [run('succeeded', 6 * 24 * HR), run('succeeded', 13 * 24 * HR)] }),
+        routine({ id: 'trg-docs-audit', name: 'internal-tools docs audit', enabled: false, triggers: ['api'],
+          cron: '0 9 1 * *', schedule: 'On day 1 of the month at 9:00 AM', repo: 'northwind/internal-tools',
+          prompt: 'Find docs pages that no longer match the code',
+          runs: [run('failed', 9 * 24 * HR), run('succeeded', 40 * 24 * HR)] })
+      ]
+    },
+
     terminals: {
       automation: { terminal: 'ok', iterm: 'ok' },
       unbound: [
-        // A long-running /loop in a detached tmux session — detected with no
-        // hooks (heuristic, dashed badge), still listed between iterations.
+        // A long-lived session in a detached tmux session — no hooks, so the
+        // state is inferred (dashed badge).
         Object.assign(agentState({ sid: 'u1', state: 'working', conf: 'heuristic', since: ago(38 * MIN), model: 'claude-opus-4-8',
-          title: 'Keep the pipeline test suite green', prompt: '/loop run the tests and fix any failures until they pass',
-          pid: 5221, tty: null, cwd: dirOf('data-pipeline'), repo: dirOf('data-pipeline'), automation: 'loop' }), { host: 'tmux' }),
-        // A scheduled (cron) autonomous run that has finished its turn.
+          title: 'Keep the pipeline test suite green', prompt: 'Run the tests and fix any failures until they pass',
+          pid: 5221, tty: null, cwd: dirOf('data-pipeline'), repo: dirOf('data-pipeline') }), { host: 'tmux' }),
         Object.assign(agentState({ sid: 'u3', state: 'input', conf: 'event', since: ago(6 * MIN), model: 'claude-sonnet-4-6',
-          title: 'Nightly content + pricing data refresh', prompt: 'Scheduled run',
-          pid: 5410, tty: null, cwd: dirOf('marketing-site'), repo: dirOf('marketing-site'), automation: 'cron' }), { host: 'tmux' }),
+          title: 'Nightly content + pricing data refresh', prompt: 'Refresh the pricing data and rebuild the content index',
+          pid: 5410, tty: null, cwd: dirOf('marketing-site'), repo: dirOf('marketing-site') }), { host: 'tmux' }),
         Object.assign(agentState({ sid: 'u2', state: 'input', conf: 'heuristic', since: ago(70 * 1000), model: 'claude-sonnet-4-6',
           title: 'Add unit tests for the auth guard', pid: 5333, tty: null, cwd: dirOf('internal-tools'), repo: dirOf('internal-tools') }), { host: 'Cursor' })
       ],
@@ -237,7 +269,7 @@ export function buildData() {
       ]
     },
     timeline: [
-      tlEvent('prompt', 'u1', dirOf('data-pipeline'), 8 * 1000, { prompt: '/loop run the tests and fix any failures until they pass' }),
+      tlEvent('prompt', 'u1', dirOf('data-pipeline'), 8 * 1000, { prompt: 'Run the tests and fix any failures until they pass' }),
       tlEvent('stop', 's3', dirOf('design-system'), 12 * 1000),
       tlEvent('permission', 's1', dirOf('acme-dashboard'), 95 * 1000, { detail: { tool: 'Bash', summary: 'npm run db:migrate' } }),
       tlEvent('prompt', 's2', dirOf('payments-api'), 60 * 1000, { prompt: 'Add idempotency keys to the Stripe webhook handler' }),
