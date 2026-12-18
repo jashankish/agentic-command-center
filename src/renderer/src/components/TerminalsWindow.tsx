@@ -2,7 +2,6 @@ import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type {
   AgentSessionState,
-  AgentState,
   AgentTimelineEvent,
   CloudRoutine,
   HooksStatus,
@@ -95,68 +94,6 @@ function AgentChips({ agent }: { agent: AgentSessionState }): JSX.Element | null
         </span>
       )}
     </>
-  )
-}
-
-const AUTOMATION_LABEL: Record<NonNullable<AgentSessionState['automation']>, string> = {
-  loop: 'loop',
-  cron: 'cron'
-}
-
-/** One row of the automations strip. Local sessions carry a live agent state;
- *  a cloud scheduled task carries its own, so the row is described by plain
- *  fields rather than by an AgentSessionState both could never share. */
-interface StripItem {
-  key: string
-  /** 'loop' / 'cron' for a session on this Mac, 'cloud' for a scheduled run. */
-  kind: 'loop' | 'cron' | 'cloud'
-  /** Drives the flashing class — the same vocabulary as a session's state. */
-  state: AgentState
-  /** 'heuristic' dashes the badge; cloud runs are always reported exactly. */
-  confidence: 'event' | 'heuristic'
-  /** Repo or task name shown in the middle of the row. */
-  place: string | null
-  /** Overrides the state label (a cloud run says "running in the cloud"). */
-  label?: string
-  onClick: (() => void) | undefined
-}
-
-/** The pop-out feed pinned beneath the terminal list: every active session
- *  driven by a /loop run or a scheduled (cron) prompt, plus any cloud scheduled
- *  task running right now, kept in view and flashing its current status.
- *  Hidden entirely when nothing is looping. */
-function AutomationStrip({ items }: { items: StripItem[] }): JSX.Element | null {
-  if (items.length === 0) return null
-  return (
-    <div className="loop-strip">
-      <div className="loop-strip-head">
-        <span className="loop-strip-dot" />
-        <span className="loop-strip-title">Looping now</span>
-        <span className="loop-strip-count">{items.length}</span>
-      </div>
-      {items.map((it) => (
-        <div
-          key={it.key}
-          className={`loop-row loop-row-${it.state} ${it.onClick ? 'term-clickable' : ''}`}
-          onClick={it.onClick}
-          title={
-            it.onClick
-              ? it.kind === 'cloud'
-                ? 'Open this run on claude.ai'
-                : 'Jump to this terminal'
-              : undefined
-          }
-        >
-          <span className={`loop-kind loop-kind-${it.kind}`}>
-            {it.kind === 'cloud' ? 'cloud' : AUTOMATION_LABEL[it.kind]}
-          </span>
-          <span className="loop-place">{it.place ?? 'claude'}</span>
-          <span className={`term-state term-state-${it.state} conf-${it.confidence}`}>
-            {it.label ?? STATE_LABEL[it.state]}
-          </span>
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -623,43 +560,6 @@ export default function TerminalsWindow(): JSX.Element {
   if (snap?.automation.iterm === 'denied') denied.push('iTerm2')
   const empty = !loading && entries.length === 0 && unbound.length === 0
 
-  // The automations pop-out draws from everything (independent of the plain-tab
-  // visibility pref): enumerable tabs focus on click; tmux/elsewhere sessions
-  // bring their host app forward when we know it.
-  const automationItems: StripItem[] = [
-    ...allEntries
-      .filter((e) => e.agent?.automation)
-      .map((e) => ({
-        key: `e-${e.app}-${e.windowId}-${e.tabIndex}-${e.tty ?? 'no-tty'}`,
-        kind: e.agent!.automation!,
-        state: e.agent!.state,
-        confidence: e.agent!.confidence,
-        place: lastSegment(e.repoPath) ?? lastSegment(e.agent!.cwd ?? e.cwd),
-        onClick: e.tty ? () => handleFocus(e) : undefined
-      })),
-    ...unbound
-      .filter((s) => s.automation)
-      .map((s) => ({
-        key: `u-${s.pid}`,
-        kind: s.automation!,
-        state: s.state,
-        confidence: s.confidence,
-        place: lastSegment(s.repoPath ?? s.cwd),
-        onClick: s.host && s.host !== 'tmux' ? () => handleActivateHost(s.host!) : undefined
-      })),
-    // A cloud scheduled task mid-run is the same thing happening off this Mac —
-    // it belongs in the same strip, linked to its run instead of to a terminal.
-    ...runningRoutines.map((r) => ({
-      key: `r-${r.id}`,
-      kind: 'cloud' as const,
-      state: 'working' as const,
-      confidence: 'event' as const,
-      place: r.name,
-      label: 'running in the cloud',
-      onClick: () => void handleOpenRoutine(r.runs[0]?.url ?? r.url)
-    }))
-  ]
-
   return (
     <div className="term-window">
       <div className="term-header">
@@ -682,7 +582,20 @@ export default function TerminalsWindow(): JSX.Element {
             title="Cloud scheduled tasks on your claude.ai account"
           >
             Scheduled
-            {scheduledOn > 0 && <span className="term-tab-count">{scheduledOn}</span>}
+            {/* A live run is the thing worth glancing at, so it takes the
+                badge and pulses green; otherwise it counts what is switched on. */}
+            {(runningRoutines.length > 0 || scheduledOn > 0) && (
+              <span
+                className={`term-tab-count ${runningRoutines.length > 0 ? 'running' : ''}`}
+                title={
+                  runningRoutines.length > 0
+                    ? `${runningRoutines.length} running right now`
+                    : `${scheduledOn} scheduled task${scheduledOn === 1 ? '' : 's'} switched on`
+                }
+              >
+                {runningRoutines.length > 0 ? runningRoutines.length : scheduledOn}
+              </span>
+            )}
           </button>
           {waiting > 0 && <span className="term-wait-badge">{waiting} waiting on you</span>}
         </div>
@@ -791,7 +704,6 @@ export default function TerminalsWindow(): JSX.Element {
       </div>
 
       <div className="term-footer">
-        <AutomationStrip items={automationItems} />
         {prefs && <PrefsRow prefs={prefs} onPatch={handlePatchPrefs} />}
         {hooks && (
           <HooksCard

@@ -9,12 +9,11 @@ Claude Code cost and sessions, running dev servers, your GitHub inbox, and your 
 A pull-out **activity feed** adds a live, cross-repo stream of your latest commits — each summarized
 by a **local LLM** — so you can see what your agents have shipped at a glance. A second pull-out, the
 **terminals panel**, lists every open terminal with live Claude session states: sessions **blocked on
-a permission prompt or your reply flash**, and clicking one jumps straight to that window. A
-**"Looping now"** strip in that panel keeps every running `/loop` and scheduled (**cron**) session
-pinned in view, and its **Scheduled** tab pulls in the cloud scheduled tasks from
-[claude.ai/code/routines](https://claude.ai/code/routines) — what each runs, when it fires next,
-and how its last runs went — so long-running automations never slip off your radar, on this Mac or
-off it. And an **awake** pill in the
+a permission prompt or your reply flash**, and clicking one jumps straight to that window. Its
+**Scheduled** tab tracks the recurring work you've set running in the cloud, read straight from
+[claude.ai/code/routines](https://claude.ai/code/routines) — what each task runs, when it fires
+next, how its last runs went, and which one is **running right now** — so a long-running
+automation never slips off your radar. And an **awake** pill in the
 window's bottom-right corner keeps the Mac awake — **lid closed included** — for exactly as long as
 you choose, so overnight agent runs don't stall when the laptop sleeps, then puts everything back.
 
@@ -94,16 +93,12 @@ rest keeps working.
   sessions **flash**, a red **"waiting on you"** chip + dock badge + native notification route the
   attention, and clicking an entry **jumps straight to that terminal**. Optional one-click
   **Claude Code hooks** upgrade states from inferred to exact, updating instantly.
-- **"Looping now" strip** — a glowing pop-out pinned inside the terminals panel that surfaces every
-  active **`/loop`** run and scheduled (**cron**) prompt, each flashing its live state, so
-  long-running automations stay visible **between iterations**. Identified straight from the
-  submitted prompt — and detected even **without the hooks**, since a loop usually outlives any
-  hook install. A **cloud** run in flight joins the same strip.
 - **Scheduled tab** — the **cloud scheduled tasks** ("routines") on your claude.ai account, read
   from the same listing [claude.ai/code/routines](https://claude.ai/code/routines) draws: on/off,
   the schedule in words, the **next run** countdown, the repo, and a row of pips for how the **last
-  runs** ended (succeeded / failed / cancelled). A task mid-run says **running**; clicking any row
-  opens it on claude.ai, where editing and **Run now** live.
+  runs** ended (succeeded / failed / cancelled). A task mid-run says **running** and turns the
+  tab's badge into a pulsing green count, so the panel answers "is anything running?" from the
+  header alone; clicking any row opens it on claude.ai, where editing and **Run now** live.
 
 **Keeping the Mac awake**
 - **Awake sessions** — a corner pill that keeps the Mac awake for a **set duration** (days / hours /
@@ -355,11 +350,11 @@ tab and iTerm2 session — with its title, repo, and what's running in it. It ex
 question at a glance: **which of my Claude sessions needs me right now?**
 
 <p align="center">
-  <img src="docs/screenshot-terminals.png" alt="Terminals panel listing open terminals with live Claude session states — needs-permission, your-turn, and working badges with the pending tool, telemetry chips, an Elsewhere section for tmux/IDE sessions, a glowing 'Looping now' strip surfacing active /loop, scheduled cron, and cloud runs with loop/cron/cloud badges and live states, preference toggles, and the exact-states hooks card" width="330" />
+  <img src="docs/screenshot-terminals.png" alt="Terminals panel listing open terminals with live Claude session states — needs-permission, your-turn, and working badges with the pending tool, telemetry chips, an Elsewhere section for tmux/IDE sessions, a Scheduled tab badged with a pulsing green count of cloud tasks running right now, preference toggles, and the exact-states hooks card" width="330" />
   <img src="docs/screenshot-terminals-events.png" alt="The terminals panel's Events tab — a newest-first timeline of agent lifecycle moments: session started, prompt submitted, asked to use a tool, turn finished, session ended" width="330" />
 </p>
 <p align="center">
-  <img src="docs/screenshot-terminals-scheduled.png" alt="The terminals panel's Scheduled tab — cloud scheduled tasks from claude.ai with an on/off dot, the schedule in words and a next-run countdown, repo and trigger chips, how the last run ended, a row of pips for recent run outcomes, one task shown running, a paused task, and the running task repeated in the Looping now strip with a cloud badge" width="330" />
+  <img src="docs/screenshot-terminals-scheduled.png" alt="The terminals panel's Scheduled tab — cloud scheduled tasks from claude.ai with an on/off dot, the schedule in words and a next-run countdown, repo and trigger chips, how the last run ended, a row of pips for recent run outcomes, one task shown running, and a paused task" width="330" />
 </p>
 
 - **Live Claude session badges.** Terminals running Claude Code show their state: **working**,
@@ -373,30 +368,19 @@ question at a glance: **which of my Claude sessions needs me right now?**
   the toolbar button pulses while the panel is closed, the dock icon carries a badge count, and a
   native notification fires when a session starts waiting for permission — plus one nudge if it's
   still waiting five minutes later.
-- **"Looping now" strip.** A glowing accent card pinned to the foot of the panel calls out every
-  session driven by a **`/loop`** run or a scheduled (**cron**) prompt — bright `loop`/`cron`
-  badges, a pulsing live dot, a count, and per-row state flashing that mirrors the rows above (green
-  while working, red/amber when blocked on you). A loop stays listed **between iterations**, not just
-  while a prompt is mid-flight, so an automation that quietly keeps going — or suddenly needs you — is
-  impossible to miss against the calmer terminal rows. Membership is read from the submitted prompt
-  (a leading `/loop`, or the internal autonomous-loop / cron markers), so it's exact rather than
-  guessed from tab titles. Because loops are long-lived and usually predate any hook install, the
-  same tag is also re-derived from the **transcript — no hooks required**. Rows stay
-  click-to-focus, tmux and IDE sessions included; the strip hides itself entirely when nothing is
-  looping. A **cloud** scheduled task that is mid-run joins the same strip with a green `cloud`
-  badge — the same automation, just running off this Mac — and clicking it opens that run on
-  claude.ai.
-- **Scheduled tab — your cloud routines.** `/loop` runs die with the terminal that started them;
-  **cloud scheduled tasks** don't, and until now they were invisible from here. The **Scheduled**
-  tab lists every task on your claude.ai account exactly as
+- **Scheduled tab — your cloud routines.** Recurring work lives in the cloud now, so that is
+  where the panel reads it from. The **Scheduled** tab lists every task on your claude.ai
+  account exactly as
   [claude.ai/code/routines](https://claude.ai/code/routines) does, read from the same listing
   endpoint with the OAuth token Claude Code already stores — no second sign-in, nothing written.
   Each row carries an on/off dot, the schedule **in words** ("Every weekday at 8:00 AM", rendered
   from the cron expression when the API doesn't phrase it), a **next run** countdown, the repo and
   any non-schedule trigger (`github`, `api`), how the **last run ended**, and a row of pips for the
   recent ones — green succeeded, red failed, grey cancelled. A task mid-run is bordered green and
-  badged **running**; a paused one dims and says **paused**. The tab header counts the tasks that
-  are switched on. Everything here is **read-only**: clicking a row opens that task (or its live
+  badged **running**; a paused one dims and says **paused**. The tab's own badge counts the tasks
+  that are switched on, and turns into a **pulsing green count** the moment one starts running, so
+  a long-running task is visible from the panel header without opening the tab. Everything here is
+  **read-only**: clicking a row opens that task (or its live
   run) on claude.ai, where editing, pausing, and **Run now** belong.
 - **Inferred vs exact states.** Out of the box states are *inferred* from each session's transcript
   and process activity (drawn as dashed badges — right nearly always, but a guess). Click
@@ -830,18 +814,14 @@ model is unavailable.
 **Session states** come from three independent, individually-degradable layers: AppleScript
 enumeration binds ttys to tabs; one `ps` pass identifies each tty's foreground process (and the
 Claude CLIs); and per-session state is either folded from hook-event files (`agentevents.ts`,
-exact, push-driven) or inferred from the transcript tail (`agentsessions.ts`, heuristic). Either
-layer also tags a session as a **`/loop`** or scheduled-**`cron`** automation when its submitted
-prompt matches a recurring-run signature (`automationKind`); the tag is **sticky** for the session's
-life and rides the existing session spreads to the panel's "Looping now" strip, so a loop stays
-surfaced between iterations — and, because it's re-derived from the transcript too, is caught even
-with **no hooks installed**. A transcript write newer than a waiting event clears it back to
+exact, push-driven) or inferred from the transcript tail (`agentsessions.ts`, heuristic).
+A transcript write newer than a waiting event clears it back to
 *working* — so an answered permission prompt un-flashes immediately even though no hook fires for
-the answer itself. A fourth, wholly independent layer sits beside them for work that isn't on this
-Mac at all: `routines.ts` lists the account's **cloud scheduled tasks** over HTTPS, matches each
-one's recent runs back to it by trigger id, and feeds both the Scheduled tab and the cloud rows of
-the "Looping now" strip; if Claude Code isn't signed in, the tab says so and every other layer
-carries on untouched.
+the answer itself. A fourth, wholly independent layer sits beside them for recurring work,
+which no longer runs on this Mac at all: `routines.ts` lists the account's **cloud scheduled
+tasks** over HTTPS and matches each one's recent runs back to it by trigger id, feeding the
+Scheduled tab and its live badge. If Claude Code isn't signed in, that tab says so and every other
+layer carries on untouched.
 
 Sessions inside tmux get a fourth join (`tmux.ts`): pane tty → tmux session →
 attached client → the client's tab,
@@ -1158,16 +1138,6 @@ You answered it (or the tool ran). No hook fires for the answer itself, but the 
 transcript advances the moment Claude continues — the app watches for that write and flips the
 state back to *working* immediately.
 
-**What is the "Looping now" strip, and what counts as a loop?**
-It's a glowing pop-out pinned to the foot of the terminals panel that lists every Claude session
-currently driven by an automation — a **`/loop`** run (the `/loop` slash command, typed or
-self-paced) or a scheduled (**cron**) prompt — so a long-running agent stays visible even after it
-scrolls out of the terminal list above. A session is tagged the moment its submitted prompt matches
-one of those signatures, and the tag is **sticky**: a `/loop` only re-injects its prompt each
-interval, so the strip keeps the session listed *between* iterations instead of flickering in and
-out. Each row flashes its live state (working / your turn / needs permission) and stays
-click-to-focus. The strip hides itself entirely when nothing is looping.
-
 **How does the Scheduled tab know about my cloud routines, and is it a second login?**
 No second login. It calls the same session listing that
 [claude.ai/code/routines](https://claude.ai/code/routines) and the Claude Code CLI use, filtered to
@@ -1190,12 +1160,14 @@ that answers; a server-side change can outrun it. The main process logs one line
 it got back (`[routines] listing: …` — field names only, never a task's name or
 prompt), which is enough to see what moved.
 
-**Do loops show up without the exact-states hooks?**
-Yes. Loops are long-lived and the session is almost always started *before* you install the hooks,
-so Claude Code never loads the recorder for it and no hook events are written. The same `/loop`/cron
-signature is therefore also matched against the session's transcript tail (a `/loop` re-submits its
-prompt verbatim each interval, so it's recorded there) — which needs no hooks — so a running loop
-appears in the strip either way.
+**Where did the "Looping now" strip go?**
+It was replaced by the **Scheduled** tab. The strip tagged sessions as loops by matching their
+submitted prompt against `/loop` and the internal autonomous-run markers — a local, inferred
+signal that only ever saw automations running in a terminal on this Mac. Recurring work now lives
+in cloud scheduled tasks, which Claude reports exactly, so that detection layer was removed rather
+than kept running beside it. A running task shows as **running** in the Scheduled tab and pulses a
+green count on the tab's badge; a `/loop` typed in a terminal still appears in the **Terminals**
+list like any other session, just without a loop badge.
 
 ### Awake sessions
 

@@ -92,8 +92,7 @@ const dirOf = (n) => repoSpecs.find((r) => r.name === n).dir
 const agentState = (o) => ({
   sessionId: o.sid, state: o.state, confidence: o.conf || 'event', since: o.since,
   detail: o.detail, model: o.model, permissionMode: o.mode || 'default',
-  title: o.title, lastPrompt: o.prompt, pid: o.pid, tty: o.tty, cwd: o.cwd, repoPath: o.repo,
-  automation: o.automation
+  title: o.title, lastPrompt: o.prompt, pid: o.pid, tty: o.tty, cwd: o.cwd, repoPath: o.repo
 })
 const terminalEntry = (o) => ({
   app: o.app, windowId: o.win, tabIndex: o.tab, tty: o.tty, title: o.title,
@@ -241,15 +240,14 @@ export function buildData() {
     terminals: {
       automation: { terminal: 'ok', iterm: 'ok' },
       unbound: [
-        // A long-running /loop in a detached tmux session — detected with no
-        // hooks (heuristic, dashed badge), still listed between iterations.
+        // A long-lived session in a detached tmux session — no hooks, so the
+        // state is inferred (dashed badge).
         Object.assign(agentState({ sid: 'u1', state: 'working', conf: 'heuristic', since: ago(38 * MIN), model: 'claude-opus-4-8',
-          title: 'Keep the pipeline test suite green', prompt: '/loop run the tests and fix any failures until they pass',
-          pid: 5221, tty: null, cwd: dirOf('data-pipeline'), repo: dirOf('data-pipeline'), automation: 'loop' }), { host: 'tmux' }),
-        // A scheduled (cron) autonomous run that has finished its turn.
+          title: 'Keep the pipeline test suite green', prompt: 'Run the tests and fix any failures until they pass',
+          pid: 5221, tty: null, cwd: dirOf('data-pipeline'), repo: dirOf('data-pipeline') }), { host: 'tmux' }),
         Object.assign(agentState({ sid: 'u3', state: 'input', conf: 'event', since: ago(6 * MIN), model: 'claude-sonnet-4-6',
-          title: 'Nightly content + pricing data refresh', prompt: 'Scheduled run',
-          pid: 5410, tty: null, cwd: dirOf('marketing-site'), repo: dirOf('marketing-site'), automation: 'cron' }), { host: 'tmux' }),
+          title: 'Nightly content + pricing data refresh', prompt: 'Refresh the pricing data and rebuild the content index',
+          pid: 5410, tty: null, cwd: dirOf('marketing-site'), repo: dirOf('marketing-site') }), { host: 'tmux' }),
         Object.assign(agentState({ sid: 'u2', state: 'input', conf: 'heuristic', since: ago(70 * 1000), model: 'claude-sonnet-4-6',
           title: 'Add unit tests for the auth guard', pid: 5333, tty: null, cwd: dirOf('internal-tools'), repo: dirOf('internal-tools') }), { host: 'Cursor' })
       ],
@@ -271,7 +269,7 @@ export function buildData() {
       ]
     },
     timeline: [
-      tlEvent('prompt', 'u1', dirOf('data-pipeline'), 8 * 1000, { prompt: '/loop run the tests and fix any failures until they pass' }),
+      tlEvent('prompt', 'u1', dirOf('data-pipeline'), 8 * 1000, { prompt: 'Run the tests and fix any failures until they pass' }),
       tlEvent('stop', 's3', dirOf('design-system'), 12 * 1000),
       tlEvent('permission', 's1', dirOf('acme-dashboard'), 95 * 1000, { detail: { tool: 'Bash', summary: 'npm run db:migrate' } }),
       tlEvent('prompt', 's2', dirOf('payments-api'), 60 * 1000, { prompt: 'Add idempotency keys to the Stripe webhook handler' }),

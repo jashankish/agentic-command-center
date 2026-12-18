@@ -1,8 +1,9 @@
 # Terminal & Agent Session Awareness — Architecture
 
 > **Status: implemented.** This document began as the design plan for the feature set and is now
-> its as-built record. The core feature set shipped on the `multi-terminal` branch, with the
-> "Looping now" automations strip added later (v1.4.0–v1.4.1); the
+> its as-built record. The core feature set shipped on the `multi-terminal` branch; recurring-run
+> tracking shipped after it as the local "Looping now" strip (v1.4.0–v1.4.1) and was later
+> replaced by the cloud **Scheduled** tab, which is what ships today. The
 > [delivery record](#9-delivery-record) maps each phase to its commits, and
 > [§8](#8-decisions-resolved) records how the original open questions were settled. Where the
 > implementation improved on the plan (live findings changed a few mechanisms for the better),
@@ -107,22 +108,22 @@ shims/wrappers around the user's `claude` binary.
   visibility.
 - **Unbound activation** — sessions in hosts without per-tab scripting (Cursor, VS Code,
   Ghostty) are clickable: app-level activation via `open -a`.
-- **"Looping now" automations strip** *(post-plan, v1.4.0–v1.4.1)* — a pop-out pinned beneath the
-  terminal list that surfaces every session driven by a `/loop` run or a scheduled (cron) prompt,
-  flashing its live state so a long-running automation stays visible *between* iterations rather than
-  only while a prompt is mid-flight. The `loop`/`cron` tag is derived **exactly from the submitted
-  prompt** (`automationKind`), not guessed from tab titles, and is sticky for the session's life. It
-  rides the existing session spreads with no new IPC. The two detection layers (the hook stream and
-  the transcript heuristic) are detailed in
-  [§3](#3-signal-inventory--three-independent-layers); see [§9](#9-delivery-record) for the commits.
 - **Cloud scheduled tasks** *(post-plan)* — a third tab, **Scheduled**, lists the signed-in
-  claude.ai account's cloud scheduled tasks ("routines") beside the local ones: on/off, the
-  schedule in words, a next-run countdown, repo and non-schedule trigger chips, how the last run
-  ended, and pips for the recent ones. A task mid-run is badged **running** and also joins the
-  "Looping now" strip with a `cloud` badge, so one strip answers "what is looping right now?"
-  whether it runs on this Mac or in Anthropic's cloud. Read-only by design: rows open on claude.ai,
-  where editing, pausing and *Run now* live. This is a fourth signal layer
-  ([§3](#3-signal-inventory--three-independent-layers)) and the first one that isn't local.
+  claude.ai account's cloud scheduled tasks ("routines"): on/off, the schedule in words, a
+  next-run countdown, repo and non-schedule trigger chips, how the last run ended, and pips for
+  the recent ones. A task mid-run is badged **running** and turns the tab's own badge into a
+  pulsing green count, so the panel answers "is anything running right now?" from its header.
+  Read-only by design: rows open on claude.ai, where editing, pausing and *Run now* live. This is
+  a fourth signal layer ([§3](#3-signal-inventory--three-independent-layers)) and the first one
+  that isn't local.
+- **"Looping now" automations strip** *(v1.4.0–v1.4.1, since removed)* — a pop-out beneath the
+  terminal list that surfaced sessions whose submitted prompt matched `/loop` or the internal
+  autonomous-run markers (`automationKind`, sticky per session, re-derived from the transcript so
+  it needed no hooks). It was a local, inferred signal that only ever saw automations running in a
+  terminal on this Mac; once recurring work moved to cloud scheduled tasks — which Claude reports
+  exactly — the tagging layer and the strip were removed rather than maintained alongside the
+  Scheduled tab. `/loop` sessions still appear in the Terminals list as ordinary sessions. See
+  [§9](#9-delivery-record) for both commits.
 - **Awake-session consumers** *(post-plan, v1.5.0)* — the keep-awake feature
   ([`awake-sessions.md`](awake-sessions.md)) reads this layer's snapshot: `countWorkingAgents()`
   calls `getTerminals(listRepos())` and counts entries + unbound sessions in `working`. That count
@@ -295,28 +296,6 @@ States: `working` · `permission` · `input` · `ended` · `unknown`.
 | `SessionEnd`, or pid gone (30s sweep) | `ended` → entry clears, file deleted after grace |
 | hooks absent | heuristic classification (table above) |
 
-### Automation tagging (loop / cron) — `automationKind`
-
-Orthogonal to the state machine: whichever layer classifies a session also inspects its
-**submitted prompt** and tags the session `loop` or `cron` when it matches a recurring-run
-signature, feeding the panel's "Looping now" strip.
-
-| Prompt signature | Tag | Detected by |
-|---|---|---|
-| leading `/loop …` (typed, or a self-paced re-fire) | `loop` | `UserPromptSubmit` hook **and** transcript `last-prompt` |
-| `<<autonomous-loop-dynamic>>` (self-paced autonomous loop) | `loop` | as above |
-| `<<autonomous-loop>>` (cron-scheduled autonomous run) | `cron` | as above |
-
-The runner re-fires the same prompt verbatim each turn, so the signature reappears on every
-iteration. The tag is **sticky** — set once, kept for the session's lifetime — because a `/loop`
-re-injects its prompt only every interval, so between iterations the defining line scrolls past the
-32 KB transcript tail (and no hook fires on the inner turns). In the hook layer it's re-derived on
-each file re-fold (cleared first, so replay stays idempotent — `agentevents.ts`); in the heuristic
-layer it's remembered per transcript session id (`agentsessions.ts`). Crucially the heuristic path
-needs **no hooks at all**, and since a loop is long-lived and almost always started before any hook
-install, that path is usually the one that surfaces it. The tag rides the existing
-`AgentSessionState` spread through the merge and terminals layers with no new IPC.
-
 ---
 
 ## 4. Architecture (as built)
@@ -330,7 +309,7 @@ src/main/hooks-setup.ts     consent-gated installer / uninstaller / variant swit
 src/main/tmux.ts            pane↔client mapping + pane reveal
 src/main/claudeauth.ts      Claude Code's OAuth credentials: Keychain, file fallback, expiry, fingerprint
 src/main/routines.ts        cloud scheduled tasks + runs, query probing, cron rendering, next-run clock
-src/renderer/src/components/TerminalsWindow.tsx   docked panel: Terminals|Events|Scheduled tabs, "Looping now" strip, prefs, hooks card
+src/renderer/src/components/TerminalsWindow.tsx   docked panel: Terminals|Events|Scheduled tabs, prefs, hooks card
 ```
 
 Everything privileged lives in the main process behind typed IPC; the renderer stays sandboxed.
@@ -481,9 +460,9 @@ bounded 5–60 min) — every notification class gated by the persisted preferen
 | 2 — exact states | `ea5793a` event watcher + consent installer · `853356b` push updates, notifications, dock badge, hooks card · `919182c` README |
 | 3 — extended | `d411669` palette launch + telemetry chips · `ec9a6d9` timeline backend, detailed variant, host activation, prefs, bounce · `4857718` Events tab, prefs toggles, unbound activation, stale escalation · `32f558e` repo-card launch button · `30c06ba` README · `efe8756` tmux mapping |
 | 5 — awake consumers *(post-plan)* | `aa2297c` extend while agents work · `9e240cb` tmux `nudgeMarkedPanes` · `afac661` auto-start when agents work · shipped in v1.5.0 (`20d57bf`) |
-| 4 — automations strip *(post-plan)* | `3f2f4df` "Looping now" pop-out — hook-stream loop/cron tagging + `AutomationStrip` UI (v1.4.0) · `1160338` hook-free detection via the transcript heuristic (v1.4.1) |
+| 4 — automations strip *(post-plan, superseded)* | `3f2f4df` "Looping now" pop-out — hook-stream loop/cron tagging + `AutomationStrip` UI (v1.4.0) · `1160338` hook-free detection via the transcript heuristic (v1.4.1) · both removed in phase 6 |
 
-| 6 — cloud scheduled tasks *(post-plan)* | `routines.ts` + `claudeauth.ts` (split out of `usage.ts`), `routines:get` / `actions:openClaudeUrl`, the **Scheduled** tab and `cloud` strip rows, `screenshot-terminals-scheduled.png` |
+| 6 — cloud scheduled tasks *(post-plan)* | `routines.ts` + `claudeauth.ts` (split out of `usage.ts`), `routines:get` / `actions:openClaudeUrl`, the **Scheduled** tab + live tab badge, `screenshot-terminals-scheduled.png`; then the removal of the local `automationKind` tagging (`agentevents.ts`, `agentsessions.ts`, the `automation` field) and the "Looping now" strip it fed |
 
 The original nice-to-haves have since landed too: a README screenshot of the panel ships under
 [`docs/`](.) (regenerated from a synthetic, identity-free demo profile), leaving only a hands-on
