@@ -13,7 +13,20 @@ import { redactError } from './redact'
 // is a *trigger session*; each run is an ordinary cloud session that points back
 // at its trigger. Authenticated with the OAuth token Claude Code already stores
 // (see claudeauth.ts) — unofficial, so every failure degrades to an empty panel.
-const SESSIONS_URL = 'https://claude.ai/v1/code/sessions'
+//
+// The path is served by two hosts, and the difference matters: claude.ai sits
+// behind a Cloudflare bot challenge that answers *any* non-browser client with
+// 403 `cf-mitigated: challenge`, signed in or not, so it is unreachable from
+// here. api.anthropic.com serves the same path token-authenticated with no
+// challenge (401 when the token is missing), which is what this app needs.
+// Hosts are tried in order and the one that answers is reused for the run;
+// the browser host stays last so a route move can still be followed, and we
+// never try to talk our way past the challenge.
+const SESSIONS_HOSTS = [
+  'https://api.anthropic.com/v1/code/sessions',
+  'https://claude.ai/v1/code/sessions'
+]
+let sessionsUrl: string | null = null
 
 /** Web page for a task and for a single run, so rows can be opened in Claude. */
 const taskUrl = (id: string): string => `https://claude.ai/code/routines/${encodeURIComponent(id)}`
@@ -378,24 +391,72 @@ const LIST_QUERIES = [
 ]
 let listQuery: string | null = null
 
-async function getJson(token: string, query: string): Promise<unknown> {
-  const res = await fetch(`${SESSIONS_URL}?${query}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'anthropic-beta': OAUTH_BETA,
-      Accept: 'application/json'
-    }
-  })
+/** Why a request didn't produce a listing — each one wants a different answer
+ *  from the panel, so they are never collapsed into one "refused" message. */
+type Failure =
+  /** 401: the token was rejected. Signing in again is the fix. */
+  | 'signed-out'
+  /** 403 + `cf-mitigated`: a bot challenge, which no token can satisfy. */
+  | 'challenged'
+  /** 429: throttled; the backoff window is already set. */
+  | 'throttled'
+  /** Any other non-OK status, or a transport error. */
+  | 'error'
+
+interface Attempt {
+  failure: Failure | null
+  status: number
+  payload?: unknown
+  message?: string
+}
+
+async function getJson(token: string, base: string, query: string): Promise<Attempt> {
+  let res: Response
+  try {
+    res = await fetch(`${base}?${query}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': OAUTH_BETA,
+        Accept: 'application/json'
+      }
+    })
+  } catch (err) {
+    return { failure: 'error', status: 0, message: redactError(err) }
+  }
+
   if (res.status === 429) {
     const retry = Number(res.headers.get('retry-after'))
     backoffUntil = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : BACKOFF_MS)
-    throw new Error('Scheduled-task request failed (429 — rate limited)')
+    return { failure: 'throttled', status: 429, message: 'Rate limited by Claude (429)' }
   }
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(`Scheduled-task request was refused (${res.status} — sign in to Claude Code)`)
+  if (res.status === 401) {
+    return {
+      failure: 'signed-out',
+      status: 401,
+      message: 'Claude Code is not signed in (401)'
+    }
   }
-  if (!res.ok) throw new Error(`Scheduled-task request failed (${res.status})`)
-  return res.json()
+  if (res.status === 403) {
+    // A browser-only host answers every non-browser client this way, token or
+    // no token. It is not an auth failure and no sign-in will clear it, so say
+    // so plainly and let the caller move to the next host.
+    const challenged = res.headers.has('cf-mitigated') || res.headers.get('server') === 'cloudflare'
+    return {
+      failure: challenged ? 'challenged' : 'error',
+      status: 403,
+      message: challenged
+        ? 'Blocked by a browser check on this host (403) — not a sign-in problem'
+        : 'Request refused (403)'
+    }
+  }
+  if (!res.ok) {
+    return { failure: 'error', status: res.status, message: `Request failed (${res.status})` }
+  }
+  try {
+    return { failure: null, status: res.status, payload: await res.json() }
+  } catch (err) {
+    return { failure: 'error', status: res.status, message: redactError(err) }
+  }
 }
 
 /** True for a listing entry that is a scheduled task rather than one of its
@@ -413,37 +474,65 @@ function isTriggerSession(src: Raw): boolean {
   )
 }
 
-/** Fetch the trigger-session listing, probing the query forms until one yields
- *  scheduled tasks. Returns the entries plus the query that produced them. */
+/** Raised when no host/query combination produced a listing; carries the most
+ *  informative failure so the panel can say the right thing. */
+class ListingError extends Error {
+  constructor(
+    readonly failure: Failure,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+/** Fetch the trigger-session listing, probing hosts and query forms until one
+ *  yields scheduled tasks. The winning pair is remembered for the run. */
 async function fetchListing(token: string): Promise<Raw[]> {
+  const hosts = sessionsUrl
+    ? [sessionsUrl, ...SESSIONS_HOSTS.filter((h) => h !== sessionsUrl)]
+    : SESSIONS_HOSTS
   const queries = listQuery
     ? [listQuery, ...LIST_QUERIES.filter((q) => q !== listQuery)]
     : LIST_QUERIES
-  let lastError: unknown = null
+  let worst: Attempt | null = null
   let emptyOk = false
-  for (const query of queries) {
-    let payload: unknown
-    try {
-      payload = await getJson(token, query)
-    } catch (err) {
-      lastError = err
-      // A refusal or a throttle is about us, not the query — stop probing.
-      if (/\((401|403|429)/.test(String(err))) throw err
-      continue
+
+  for (const base of hosts) {
+    for (const query of queries) {
+      const attempt = await getJson(token, base, query)
+      if (attempt.failure === 'throttled') {
+        throw new ListingError('throttled', attempt.message!)
+      }
+      if (attempt.failure === 'challenged' || attempt.failure === 'signed-out') {
+        // Both verdicts are about the host or the token, not the query shape —
+        // stop probing queries here and try the next host.
+        worst = worst?.failure === 'signed-out' ? worst : attempt
+        break
+      }
+      if (attempt.failure) {
+        worst = worst ?? attempt
+        continue
+      }
+      const all = toArray(attempt.payload)
+      const entries = all.filter(isTriggerSession)
+      if (entries.length > 0) {
+        if (sessionsUrl !== base) console.log('[routines] listing host:', base)
+        if (listQuery !== query) console.log('[routines] listing query:', query)
+        sessionsUrl = base
+        listQuery = query
+        return entries
+      }
+      // A clean answer with nothing in it is a real "no scheduled tasks", but
+      // try the other forms first in case this one filters everything out.
+      if (all.length === 0) {
+        emptyOk = true
+        sessionsUrl = base
+      }
     }
-    const all = toArray(payload)
-    const entries = all.filter(isTriggerSession)
-    if (entries.length > 0) {
-      if (listQuery !== query) console.log('[routines] listing query:', query)
-      listQuery = query
-      return entries
-    }
-    // A clean answer with nothing in it is a real "no scheduled tasks", but try
-    // the other forms first in case this one simply filters everything out.
-    if (all.length === 0) emptyOk = true
   }
+
   if (emptyOk) return []
-  if (lastError) throw lastError
+  if (worst) throw new ListingError(worst.failure ?? 'error', worst.message ?? 'Request failed')
   return []
 }
 
@@ -475,14 +564,16 @@ async function fetchRoutines(): Promise<RoutinesSnapshot> {
 
     // Runs live in the ordinary session listing, keyed back to their trigger.
     // A failure here only costs the history column, so it never fails the panel.
-    if (routines.length > 0) {
-      try {
-        const recent = toArray(
-          await getJson(
-            creds.accessToken,
-            `include_trigger_sessions=true&limit=${RUN_PAGE}&exclude_tags=-`
-          )
-        )
+    if (routines.length > 0 && sessionsUrl) {
+      const attempt = await getJson(
+        creds.accessToken,
+        sessionsUrl,
+        `include_trigger_sessions=true&limit=${RUN_PAGE}&exclude_tags=-`
+      )
+      if (attempt.failure) {
+        console.error('[routines] run history unavailable:', attempt.message)
+      } else {
+        const recent = toArray(attempt.payload)
         const byTrigger = new Map<string, RoutineRun[]>()
         for (const raw of recent) {
           const hit = toRun(raw)
@@ -498,16 +589,19 @@ async function fetchRoutines(): Promise<RoutinesSnapshot> {
           routine.runs = runs.slice(0, RUNS_PER_ROUTINE)
           routine.running = runs.some((r) => r.outcome === 'running')
         }
-      } catch (err) {
-        console.error('[routines] run history unavailable:', redactError(err))
       }
     }
 
     return { routines, available: true, fetchedAt: new Date().toISOString() }
   } catch (err) {
-    const message = redactError(err)
-    console.error('[routines] unavailable:', message)
-    return { ...EMPTY, error: message }
+    // 'stale' and 'signed-out' are the two the panel words as a sign-in
+    // problem; everything else is reported as what it actually was, so a
+    // browser check is never mistaken for a logged-out account again.
+    const error = err instanceof ListingError && err.failure === 'signed-out'
+      ? 'signed-out'
+      : redactError(err)
+    console.error('[routines] unavailable:', redactError(err))
+    return { ...EMPTY, error }
   }
 }
 

@@ -661,7 +661,7 @@ token. Here is exactly what is read and how:
 | **GitHub contribution graph** | `gh api graphql` for `viewer.contributionsCollection` | `gh`'s own stored token | Yes, by `gh` |
 | **CI / PRs / issues / inbox** | `gh run list`, `gh pr list`, `gh issue list`, `gh search prs`, `gh api notifications` | `gh`'s own stored token | Yes, by `gh` |
 | **Claude quota bars** | HTTPS GET to Claude's OAuth **usage** endpoint (`api.anthropic.com/api/oauth/usage`) | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, one request |
-| **Cloud scheduled tasks** | HTTPS GET to Claude's own session listing (`claude.ai/v1/code/sessions`, filtered to trigger sessions) — the same one the routines page uses | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, up to two requests a minute |
+| **Cloud scheduled tasks** | HTTPS GET to Claude's own session listing (`api.anthropic.com/v1/code/sessions`, filtered to trigger sessions) — the same listing the routines page shows | Claude Code's OAuth token, **read** from the macOS Keychain (`Claude Code-credentials`) or `~/.claude/.credentials.json` | Yes, up to two requests a minute |
 | **Claude cost & sessions & plans** | **Reading local files** in `~/.claude/projects/**/*.jsonl` and `~/.claude/plans/*.md` | None — local files only | **No** |
 | **Activity feed** | `git log` / `git show` per repo via `simple-git`, plus one-line commit **summaries from Apple's on-device foundation model** (bundled `commit-summarizer` helper) | None — on-device model | **No** |
 | **Dev servers** | `lsof` for listening TCP ports, mapped to repos by working directory | None | No |
@@ -1142,7 +1142,10 @@ state back to *working* immediately.
 No second login. It calls the same session listing that
 [claude.ai/code/routines](https://claude.ai/code/routines) and the Claude Code CLI use, filtered to
 *trigger* sessions, signed with the OAuth token Claude Code already keeps in your Keychain — the
-very token the quota bars use. Nothing is written, no task is ever created, edited, paused or
+very token the quota bars use. It talks to `api.anthropic.com`, not to `claude.ai`: the browser
+host sits behind a bot challenge that answers any non-browser client with a 403 whether or not
+you are signed in, so the app uses the host that actually accepts a token.
+Nothing is written, no task is ever created, edited, paused or
 fired from here, and the list is cached for a minute so the panel can poll it freely. If Claude
 Code isn't signed in (or the token has expired), the tab says so and tells you to run `claude`
 once; everything else in the panel keeps working.
@@ -1153,6 +1156,14 @@ for it — "Every weekday at 8:00 AM", "At 10:17 AM and 10:17 PM, every day". Th
 countdown is computed from the same expression in your Mac's local timezone, so a task whose cron
 is read in a different zone can be off by that offset; hover the schedule line to see the raw
 expression. Claude's own page is always the authority, which is why every row links to it.
+
+**The Scheduled tab says it's blocked by a browser check — am I logged out?**
+No. That message means a host answered with `403 cf-mitigated: challenge`, Cloudflare's bot
+challenge, which it serves to every non-browser client regardless of sign-in — no login clears it,
+and the app will not try to talk its way past it. A genuine signed-out account gets a `401`
+instead, and the tab says so in as many words and points you at `claude` to refresh the token. The
+quickest way to tell them apart yourself: if the quota bars are still filling in, your token is
+fine and the problem isn't auth.
 
 **The Scheduled tab says there are no tasks, but the web page shows some.**
 That listing endpoint is undocumented, so the app probes a few known query forms and keeps the one

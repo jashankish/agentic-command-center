@@ -656,17 +656,24 @@ export default function TerminalsWindow(): JSX.Element {
                 <span className="feed-dot" />
               </div>
             )}
-            {routines?.error === 'stale' && (
+            {/* Only an expired or rejected token is worded as a sign-in
+                problem — anything else says what actually happened, so a
+                transport or host failure never sends you hunting for a login. */}
+            {(routines?.error === 'stale' || routines?.error === 'signed-out') && (
               <div className="term-notice">
-                Claude Code&apos;s sign-in has expired — run <code>claude</code> once to refresh
-                it, and your scheduled tasks will appear here.
+                Claude Code is signed out{routines.error === 'stale' ? ' (its token expired)' : ''}{' '}
+                — run <code>claude</code> in a terminal once, and your scheduled tasks appear here
+                within a minute.
               </div>
             )}
-            {routines && !routines.available && routines.error !== 'stale' && (
-              <div className="term-notice">
-                Could not reach claude.ai for your scheduled tasks. {routines.error}
-              </div>
-            )}
+            {routines &&
+              !routines.available &&
+              routines.error !== 'stale' &&
+              routines.error !== 'signed-out' && (
+                <div className="term-notice">
+                  Could not load your scheduled tasks. {routines.error}
+                </div>
+              )}
             {routines?.available && cloudTasks.length === 0 && (
               <div className="feed-empty">
                 No scheduled tasks on this account. Create one with <code>/schedule</code>, or on
