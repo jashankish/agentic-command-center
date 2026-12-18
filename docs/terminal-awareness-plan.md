@@ -259,9 +259,16 @@ on one fast failing call, cached.
 
 The only layer that leaves the machine, and the only one about work that isn't on it.
 
-- **Source** — `GET claude.ai/v1/code/sessions` filtered to *trigger sessions*: the same listing
-  the routines page and the Claude Code CLI use. A second call over the ordinary session listing
-  maps each run back to its task by `trigger_id`, giving the last-run outcome and the live flag.
+- **Source** — `GET /v1/code/sessions` filtered to *trigger sessions*: the same listing the
+  routines page and the Claude Code CLI use. A second call over the ordinary session listing maps
+  each run back to its task by `trigger_id`, giving the last-run outcome and the live flag.
+- **Host, and why it matters** — the path is served by two hosts that behave very differently to
+  a desktop app. `claude.ai` sits behind a Cloudflare bot challenge that answers *every*
+  non-browser client with `403 cf-mitigated: challenge`, signed in or not, so it is unreachable
+  from the main process; `api.anthropic.com` serves the same path token-authenticated with no
+  challenge (a clean `401` when the token is missing). The API host is tried first and the one
+  that answers is reused for the run, with the browser host kept last so a route move can still
+  be followed. The challenge is never worked around — a 403 from it is reported as what it is.
 - **Auth** — the OAuth access token Claude Code stores in the macOS Keychain
   (`Claude Code-credentials`), with `~/.claude/.credentials.json` as the fallback. `claudeauth.ts`
   was split out of `usage.ts` so the quota bars and this layer share one reader and one expiry
