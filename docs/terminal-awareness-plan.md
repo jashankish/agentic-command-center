@@ -259,16 +259,28 @@ on one fast failing call, cached.
 
 The only layer that leaves the machine, and the only one about work that isn't on it.
 
-- **Source** — `GET /v1/code/sessions` filtered to *trigger sessions*: the same listing the
-  routines page and the Claude Code CLI use. A second call over the ordinary session listing maps
-  each run back to its task by `trigger_id`, giving the last-run outcome and the live flag.
-- **Host, and why it matters** — the path is served by two hosts that behave very differently to
-  a desktop app. `claude.ai` sits behind a Cloudflare bot challenge that answers *every*
-  non-browser client with `403 cf-mitigated: challenge`, signed in or not, so it is unreachable
-  from the main process; `api.anthropic.com` serves the same path token-authenticated with no
-  challenge (a clean `401` when the token is missing). The API host is tried first and the one
-  that answers is reused for the run, with the browser host kept last so a route move can still
-  be followed. The challenge is never worked around — a 403 from it is reported as what it is.
+- **Source** — one `GET api.anthropic.com/v1/code/sessions?only_trigger_sessions=true&limit=100`,
+  with `anthropic-version` and the OAuth beta header. Every entry is a **run**, tagged with the
+  `trigger_id` of the task that started it; the panel folds them into a row per task.
+- **Three things this endpoint taught us the hard way**, each worth a release:
+  1. **Host.** `claude.ai` sits behind a Cloudflare bot challenge that answers *every* non-browser
+     client with `403 cf-mitigated: challenge`, signed in or not, so the main process can never
+     reach it. `api.anthropic.com` accepts the token. The challenge is never worked around; a 403
+     carrying `cf-mitigated` is reported as a browser check and explicitly not a sign-in problem.
+  2. **`anthropic-version` is required.** Without it this request returns 400 — and the
+     neighbouring task path returns 404, which reads like a wrong URL and sends you hunting in
+     entirely the wrong place.
+  3. **Runs, not tasks.** The task records — cron expression, enabled, `next_run_at`, `last_run` —
+     live at `/v1/code/triggers`, which this host answers with 404 and the browser host will not
+     answer at all. So the panel is built from runs and says nothing it cannot see: no schedule
+     text, no next-run countdown, no paused state. `describeCron`/`nextCronRun` are kept with
+     their tests against the day that record becomes reachable.
+- **What a row can therefore show** — the task's name (from its latest run's title), how the last
+  run ended, pips for the runs before it, and whether one is running right now. A session stays
+  `active` long after its work stops, so a run counts as live only while still being written to
+  (15-minute grace); otherwise a row would claim to be running for hours.
+- **Known limit** — one page of 100 recent runs, so a task that hasn't run lately may be absent
+  until it runs again.
 - **Auth** — the OAuth access token Claude Code stores in the macOS Keychain
   (`Claude Code-credentials`), with `~/.claude/.credentials.json` as the fallback. `claudeauth.ts`
   was split out of `usage.ts` so the quota bars and this layer share one reader and one expiry

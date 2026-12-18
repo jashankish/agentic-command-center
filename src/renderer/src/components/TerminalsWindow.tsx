@@ -676,8 +676,8 @@ export default function TerminalsWindow(): JSX.Element {
               )}
             {routines?.available && cloudTasks.length === 0 && (
               <div className="feed-empty">
-                No scheduled tasks on this account. Create one with <code>/schedule</code>, or on
-                claude.ai/code/routines.
+                No scheduled-task runs on this account yet. Create a task with{' '}
+                <code>/schedule</code>, or on claude.ai/code/routines.
               </div>
             )}
             {cloudTasks.map((r) => (

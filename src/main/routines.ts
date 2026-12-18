@@ -8,25 +8,36 @@ import type {
 import { OAUTH_BETA, isExpired, readCredentials } from './claudeauth'
 import { redactError } from './redact'
 
-// Cloud scheduled tasks ("routines") are listed by the same undocumented
-// endpoint claude.ai/code/routines and the Claude Code CLI use. A scheduled task
-// is a *trigger session*; each run is an ordinary cloud session that points back
-// at its trigger. Authenticated with the OAuth token Claude Code already stores
-// (see claudeauth.ts) — unofficial, so every failure degrades to an empty panel.
+// Cloud scheduled tasks ("routines") are listed by the same endpoint the Claude
+// Code CLI uses. Each task is a *trigger*, and the listing carries its schedule,
+// whether it is switched on, when it next fires and how its last run ended.
+// Authenticated with the OAuth token Claude Code already stores (see
+// claudeauth.ts) — unofficial, so every failure degrades to an empty panel.
 //
-// The path is served by two hosts, and the difference matters: claude.ai sits
-// behind a Cloudflare bot challenge that answers *any* non-browser client with
-// 403 `cf-mitigated: challenge`, signed in or not, so it is unreachable from
-// here. api.anthropic.com serves the same path token-authenticated with no
-// challenge (401 when the token is missing), which is what this app needs.
-// Hosts are tried in order and the one that answers is reused for the run;
-// the browser host stays last so a route move can still be followed, and we
-// never try to talk our way past the challenge.
-const SESSIONS_HOSTS = [
-  'https://api.anthropic.com/v1/code/sessions',
-  'https://claude.ai/v1/code/sessions'
-]
-let sessionsUrl: string | null = null
+// Three things about this endpoint, each of which cost a release to learn:
+//
+// 1. The host must be api.anthropic.com. claude.ai sits behind a Cloudflare bot
+//    challenge that answers every non-browser client with 403
+//    `cf-mitigated: challenge`, signed in or not, so a desktop app can never
+//    reach it, and this one does not try to talk its way past it.
+// 2. `anthropic-version` is required. Without it the same request that works
+//    returns 400, and on a neighbouring path 404 — which reads like a wrong URL
+//    and sends you looking in the wrong place entirely.
+// 3. This listing returns the *runs* of scheduled tasks, each tagged with the
+//    `trigger_id` of the task that started it — not the tasks themselves. The
+//    task records (cron expression, on/off, next fire) live at
+//    /v1/code/triggers, which this host answers with 404 and the browser host
+//    will not answer at all, so the panel is built from runs and says nothing
+//    it cannot see. Runs are what "which loops are running" actually asks for.
+const LISTING_URL =
+  'https://api.anthropic.com/v1/code/sessions?only_trigger_sessions=true&limit=100&exclude_tags=-'
+const API_VERSION = '2023-06-01'
+/** Runs kept per task; the row shows the newest and pips the rest. */
+const RUNS_PER_ROUTINE = 5
+/** An `active` run older than this is treated as finished rather than live: the
+ *  listing leaves a session active long after its work stops, and a row that
+ *  claims to be running for hours is worse than one that says nothing. */
+const ACTIVE_GRACE_MS = 15 * 60_000
 
 /** Web page for a task and for a single run, so rows can be opened in Claude. */
 const taskUrl = (id: string): string => `https://claude.ai/code/routines/${encodeURIComponent(id)}`
@@ -38,10 +49,6 @@ const runUrl = (id: string): string => `https://claude.ai/code/session/${encodeU
 const CACHE_MS = 60_000
 const ERROR_CACHE_MS = 15_000
 const BACKOFF_MS = 300_000
-/** Recent runs pulled per refresh — enough to cover every task's last few. */
-const RUN_PAGE = 50
-/** Runs kept per task in the snapshot; the panel shows the newest. */
-const RUNS_PER_ROUTINE = 5
 
 let cache: { at: number; value: RoutinesSnapshot } | null = null
 let lastGood: RoutinesSnapshot | null = null
@@ -165,6 +172,10 @@ const clock = (h: number, m: number): string => {
  * Render a cron expression the way the routines page reads it — "Every day at
  * 9:17 AM", "Every 2 hours", "Every Friday at 6:00 PM". Anything this doesn't
  * recognize falls back to the raw expression, which is still informative.
+ *
+ * Nothing calls this today: the run listing the panel is built from carries no
+ * cron, and the task record that does is on a path this host answers with 404.
+ * It is kept, with its tests, for the day that record becomes reachable.
  */
 export function describeCron(expr: string): string {
   if (!isCron(expr)) return expr
@@ -253,7 +264,11 @@ function toOutcome(status: string | null, extra: Raw): RoutineRunOutcome {
   if (s.includes('succe') || s === 'complete' || s === 'completed' || s === 'done') {
     return 'succeeded'
   }
-  if (s === 'active' || s === 'running' || s === 'in_progress' || s === 'working') return 'running'
+  // Statuses arrive as enum names like ROUTINE_RUN_STATUS_SUCCEEDED, so these
+  // are substring tests rather than equality.
+  if (s.includes('running') || s.includes('in_progress') || s === 'active' || s === 'working') {
+    return 'running'
+  }
   // Some payloads carry the verdict beside the status instead of inside it.
   const alt = pickString(extra, ['result', 'outcome', 'conclusion', 'exit_status'])
   if (alt) return toOutcome(alt, {})
@@ -275,95 +290,79 @@ function toTriggers(src: Raw, cron: string | null): RoutineTriggerKind[] {
   return [...found]
 }
 
-/** Shape one entry of the trigger-session listing into a CloudRoutine. */
-function toRoutine(src: Raw): CloudRoutine | null {
-  const id = pickString(src, [
-    'trigger_id',
-    'triggerId',
-    'id',
-    'uuid',
-    'session_id',
-    'sessionId'
-  ])
-  if (!id) return null
+/** Shape one entry of the trigger-session listing into a run. Every entry is a
+ *  run; the `trigger_id` says which scheduled task started it. */
+function toRun(src: Raw): { triggerId: string; title: string | null; run: RoutineRun } | null {
+  const triggerId = pickString(src, ['trigger_id', 'triggerId'])
+  const sessionId = pickString(src, ['id', 'session_id', 'sessionId'])
+  if (!triggerId || !sessionId) return null
 
-  const cron = pickString(
-    src,
-    ['cron', 'cron_expression', 'cronExpression', 'schedule_expression', 'expression'],
-    ['trigger', 'triggers', 'schedule', 'settings', 'config', 'metadata']
-  )
-  const prompt = pickString(
-    src,
-    ['prompt', 'initial_prompt', 'initialPrompt', 'task', 'instructions', 'body'],
-    ['trigger', 'settings', 'config']
-  )
-  const name =
-    pickString(src, ['name', 'title', 'display_name', 'summary'], ['trigger', 'settings']) ??
-    firstLine(prompt) ??
-    'Scheduled task'
-
-  // "Enabled" is spelled several ways; a paused flag means the inverse.
-  const paused = pickBool(src, ['is_paused', 'paused', 'disabled'], ['trigger', 'settings'])
-  const on = pickBool(
-    src,
-    ['enabled', 'is_enabled', 'is_active', 'active'],
-    ['trigger', 'settings']
-  )
-  const enabled = paused !== null ? !paused : (on ?? true)
-
-  const apiNext = iso(
-    src.next_run_at ??
-      src.nextRunAt ??
-      src.next_fire_at ??
-      src.next_run ??
-      src.scheduled_for ??
-      (isObj(src.trigger) ? (src.trigger.next_run_at ?? src.trigger.next_run) : undefined)
-  )
-  const described = pickString(
-    src,
-    ['schedule_description', 'human_schedule', 'schedule_summary', 'frequency', 'recurrence'],
-    ['trigger', 'schedule', 'settings']
-  )
+  const startedAt = iso(src.created_at ?? src.createdAt ?? src.started_at)
+  const updatedAt =
+    iso(src.last_event_at ?? src.lastEventAt ?? src.updated_at ?? src.updatedAt) ?? startedAt
+  let outcome = toOutcome(pickString(src, ['status', 'status_bucket', 'state']), src)
+  // A session stays `active` well past the end of its work, so a run only
+  // counts as live while it is still being written to.
+  if (outcome === 'running') {
+    const last = updatedAt ? Date.parse(updatedAt) : NaN
+    if (Number.isFinite(last) && Date.now() - last > ACTIVE_GRACE_MS) outcome = 'unknown'
+  }
 
   return {
-    id,
-    name,
-    enabled,
-    triggers: toTriggers(src, cron),
-    cron: isCron(cron) ? cron : null,
-    schedule: described ?? (isCron(cron) ? describeCron(cron) : cron),
-    timezone: pickString(src, ['timezone', 'time_zone', 'tz'], ['trigger', 'schedule', 'settings']),
-    nextRunAt: apiNext ?? (enabled && isCron(cron) ? nextCronRun(cron) : null),
-    prompt: firstLine(prompt),
-    repo: pickString(
-      src,
-      ['repo', 'repository', 'repo_full_name', 'full_name', 'repo_name', 'slug'],
-      ['repository', 'repositories', 'source', 'git', 'settings']
-    ),
-    url: taskUrl(id),
-    runs: [],
-    running: false
+    triggerId,
+    title: firstLine(pickString(src, ['title', 'status_line', 'name'])),
+    run: { sessionId, outcome, startedAt, updatedAt, url: runUrl(sessionId) }
   }
 }
 
-/** Shape one entry of the recent-sessions listing into a run, when it belongs
- *  to a trigger (a hand-started session carries no trigger id). */
-function toRun(src: Raw): { triggerId: string; run: RoutineRun } | null {
-  const triggerId = pickString(src, ['trigger_id', 'triggerId'], ['trigger', 'metadata'])
-  const sessionId = pickString(src, ['session_id', 'sessionId', 'id', 'uuid'])
-  if (!triggerId || !sessionId) return null
-  const status = pickString(src, ['status', 'state', 'session_status', 'run_status'])
-  const startedAt = iso(src.created_at ?? src.createdAt ?? src.started_at ?? src.startedAt)
-  return {
-    triggerId,
-    run: {
-      sessionId,
-      outcome: toOutcome(status, src),
-      startedAt,
-      updatedAt: iso(src.updated_at ?? src.updatedAt ?? src.last_activity_at) ?? startedAt,
-      url: runUrl(sessionId)
+/** Fold the run listing into one row per scheduled task, newest run first.
+ *
+ *  What a row can say is bounded by what the runs carry: the task's name is
+ *  taken from its latest run's title, and its schedule, on/off state and next
+ *  fire are simply absent — they live on the task record this host will not
+ *  serve. The row renders without them rather than guessing at them. */
+function groupRuns(listing: Raw[]): CloudRoutine[] {
+  const at = (r: RoutineRun): number => (r.startedAt ? Date.parse(r.startedAt) || 0 : 0)
+  const byTrigger = new Map<string, { title: string | null; runs: RoutineRun[] }>()
+
+  for (const raw of listing) {
+    const hit = toRun(raw)
+    if (!hit) continue
+    const entry = byTrigger.get(hit.triggerId) ?? { title: null, runs: [] }
+    entry.runs.push(hit.run)
+    // The newest run names the task, since that is the title the web page shows.
+    if (!entry.title || at(hit.run) >= Math.max(...entry.runs.map(at))) {
+      entry.title = hit.title ?? entry.title
     }
+    byTrigger.set(hit.triggerId, entry)
   }
+
+  const routines: CloudRoutine[] = []
+  for (const [id, entry] of byTrigger) {
+    const runs = entry.runs.sort((a, b) => at(b) - at(a))
+    routines.push({
+      id,
+      name: entry.title ?? `Scheduled task ${id.slice(0, 12)}`,
+      // Nothing in a run says whether its task is switched on, so a row never
+      // claims it is off.
+      enabled: true,
+      triggers: ['schedule'],
+      cron: null,
+      schedule: null,
+      timezone: null,
+      nextRunAt: null,
+      prompt: null,
+      repo: null,
+      url: taskUrl(id),
+      runs: runs.slice(0, RUNS_PER_ROUTINE),
+      running: runs.some((r) => r.outcome === 'running')
+    })
+  }
+  // Live tasks first, then the most recently active.
+  return routines.sort((a, b) => {
+    if (a.running !== b.running) return a.running ? -1 : 1
+    return at(b.runs[0] ?? ({} as RoutineRun)) - at(a.runs[0] ?? ({} as RoutineRun))
+  })
 }
 
 /** Pull an array of sessions out of whichever envelope the API wraps it in. */
@@ -379,20 +378,8 @@ function toArray(payload: unknown): Raw[] {
 
 // ---------- fetching ----------
 
-/** Query forms the listing has accepted, tried in order until one answers with
- *  trigger sessions. The endpoint is undocumented and has changed its filter
- *  parameter before, so the working form is discovered rather than assumed, and
- *  then reused for the rest of the run. */
-const LIST_QUERIES = [
-  'only_trigger_sessions=true&limit=100&exclude_tags=-',
-  'only_trigger_sessions=true&limit=100',
-  'include_trigger_sessions=true&limit=100&exclude_tags=-',
-  'limit=100&exclude_tags=-'
-]
-let listQuery: string | null = null
-
-/** Why a request didn't produce a listing — each one wants a different answer
- *  from the panel, so they are never collapsed into one "refused" message. */
+/** Why a request didn't produce a listing — each wants a different answer from
+ *  the panel, so they are never collapsed into one "refused" message. */
 type Failure =
   /** 401: the token was rejected. Signing in again is the fix. */
   | 'signed-out'
@@ -403,79 +390,6 @@ type Failure =
   /** Any other non-OK status, or a transport error. */
   | 'error'
 
-interface Attempt {
-  failure: Failure | null
-  status: number
-  payload?: unknown
-  message?: string
-}
-
-async function getJson(token: string, base: string, query: string): Promise<Attempt> {
-  let res: Response
-  try {
-    res = await fetch(`${base}?${query}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'anthropic-beta': OAUTH_BETA,
-        Accept: 'application/json'
-      }
-    })
-  } catch (err) {
-    return { failure: 'error', status: 0, message: redactError(err) }
-  }
-
-  if (res.status === 429) {
-    const retry = Number(res.headers.get('retry-after'))
-    backoffUntil = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : BACKOFF_MS)
-    return { failure: 'throttled', status: 429, message: 'Rate limited by Claude (429)' }
-  }
-  if (res.status === 401) {
-    return {
-      failure: 'signed-out',
-      status: 401,
-      message: 'Claude Code is not signed in (401)'
-    }
-  }
-  if (res.status === 403) {
-    // A browser-only host answers every non-browser client this way, token or
-    // no token. It is not an auth failure and no sign-in will clear it, so say
-    // so plainly and let the caller move to the next host.
-    const challenged = res.headers.has('cf-mitigated') || res.headers.get('server') === 'cloudflare'
-    return {
-      failure: challenged ? 'challenged' : 'error',
-      status: 403,
-      message: challenged
-        ? 'Blocked by a browser check on this host (403) — not a sign-in problem'
-        : 'Request refused (403)'
-    }
-  }
-  if (!res.ok) {
-    return { failure: 'error', status: res.status, message: `Request failed (${res.status})` }
-  }
-  try {
-    return { failure: null, status: res.status, payload: await res.json() }
-  } catch (err) {
-    return { failure: 'error', status: res.status, message: redactError(err) }
-  }
-}
-
-/** True for a listing entry that is a scheduled task rather than one of its
- *  runs: a task is its own trigger, and carries the schedule. */
-function isTriggerSession(src: Raw): boolean {
-  const id = pickString(src, ['session_id', 'sessionId', 'id', 'uuid'])
-  const triggerId = pickString(src, ['trigger_id', 'triggerId'], ['trigger', 'metadata'])
-  if (triggerId && id && triggerId === id) return true
-  if (!triggerId && !isObj(src.trigger) && !Array.isArray(src.triggers)) {
-    return !!pickString(src, ['cron', 'cron_expression', 'schedule_expression'])
-  }
-  return !!(
-    pickString(src, ['cron', 'cron_expression', 'schedule_expression'], ['trigger', 'schedule']) ||
-    pickBool(src, ['is_paused', 'paused'], ['trigger'])
-  )
-}
-
-/** Raised when no host/query combination produced a listing; carries the most
- *  informative failure so the panel can say the right thing. */
 class ListingError extends Error {
   constructor(
     readonly failure: Failure,
@@ -485,55 +399,66 @@ class ListingError extends Error {
   }
 }
 
-/** Fetch the trigger-session listing, probing hosts and query forms until one
- *  yields scheduled tasks. The winning pair is remembered for the run. */
+/** One GET against the trigger listing, with every failure named. */
 async function fetchListing(token: string): Promise<Raw[]> {
-  const hosts = sessionsUrl
-    ? [sessionsUrl, ...SESSIONS_HOSTS.filter((h) => h !== sessionsUrl)]
-    : SESSIONS_HOSTS
-  const queries = listQuery
-    ? [listQuery, ...LIST_QUERIES.filter((q) => q !== listQuery)]
-    : LIST_QUERIES
-  let worst: Attempt | null = null
-  let emptyOk = false
-
-  for (const base of hosts) {
-    for (const query of queries) {
-      const attempt = await getJson(token, base, query)
-      if (attempt.failure === 'throttled') {
-        throw new ListingError('throttled', attempt.message!)
+  let res: Response
+  try {
+    res = await fetch(LISTING_URL, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': OAUTH_BETA,
+        'anthropic-version': API_VERSION,
+        Accept: 'application/json'
       }
-      if (attempt.failure === 'challenged' || attempt.failure === 'signed-out') {
-        // Both verdicts are about the host or the token, not the query shape —
-        // stop probing queries here and try the next host.
-        worst = worst?.failure === 'signed-out' ? worst : attempt
-        break
-      }
-      if (attempt.failure) {
-        worst = worst ?? attempt
-        continue
-      }
-      const all = toArray(attempt.payload)
-      const entries = all.filter(isTriggerSession)
-      if (entries.length > 0) {
-        if (sessionsUrl !== base) console.log('[routines] listing host:', base)
-        if (listQuery !== query) console.log('[routines] listing query:', query)
-        sessionsUrl = base
-        listQuery = query
-        return entries
-      }
-      // A clean answer with nothing in it is a real "no scheduled tasks", but
-      // try the other forms first in case this one filters everything out.
-      if (all.length === 0) {
-        emptyOk = true
-        sessionsUrl = base
-      }
-    }
+    })
+  } catch (err) {
+    throw new ListingError('error', redactError(err))
   }
 
-  if (emptyOk) return []
-  if (worst) throw new ListingError(worst.failure ?? 'error', worst.message ?? 'Request failed')
-  return []
+  if (res.status === 429) {
+    const retry = Number(res.headers.get('retry-after'))
+    backoffUntil = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : BACKOFF_MS)
+    throw new ListingError('throttled', 'Rate limited by Claude (429)')
+  }
+  if (res.status === 401) {
+    throw new ListingError('signed-out', 'Claude Code is not signed in (401)')
+  }
+  if (res.status === 403) {
+    // A browser-only host answers every non-browser client this way, token or
+    // no token. It is not an auth failure and no sign-in clears it, so say so
+    // rather than sending anyone hunting for a login screen.
+    const challenged = res.headers.has('cf-mitigated')
+    throw new ListingError(
+      challenged ? 'challenged' : 'error',
+      challenged
+        ? 'Blocked by a browser check (403) — not a sign-in problem'
+        : 'Request refused (403)'
+    )
+  }
+  if (!res.ok) {
+    // The API explains itself in the body; relay its message (only the
+    // message, truncated) so a wrong path or a missing scope is diagnosable
+    // from the app's own log instead of being guessed at.
+    let detail = ''
+    try {
+      const body = (await res.text()).slice(0, 400)
+      const parsed: unknown = JSON.parse(body)
+      const err = isObj(parsed) && isObj(parsed.error) ? parsed.error : null
+      detail = (err && pickString(err, ['message', 'type'])) || body.slice(0, 160)
+    } catch {
+      detail = ''
+    }
+    throw new ListingError(
+      'error',
+      `Request failed (${res.status})${detail ? `: ${detail}` : ''}`
+    )
+  }
+
+  try {
+    return toArray(await res.json())
+  } catch (err) {
+    throw new ListingError('error', redactError(err))
+  }
 }
 
 async function fetchRoutines(): Promise<RoutinesSnapshot> {
@@ -551,47 +476,9 @@ async function fetchRoutines(): Promise<RoutinesSnapshot> {
       )
     }
 
-    const routines = listing
-      .map(toRoutine)
-      .filter((r): r is CloudRoutine => r !== null)
-      // Switched-on first, then the soonest next run, then by name.
-      .sort((a, b) => {
-        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1
-        const an = a.nextRunAt ? Date.parse(a.nextRunAt) : Number.MAX_SAFE_INTEGER
-        const bn = b.nextRunAt ? Date.parse(b.nextRunAt) : Number.MAX_SAFE_INTEGER
-        return an === bn ? a.name.localeCompare(b.name) : an - bn
-      })
-
-    // Runs live in the ordinary session listing, keyed back to their trigger.
-    // A failure here only costs the history column, so it never fails the panel.
-    if (routines.length > 0 && sessionsUrl) {
-      const attempt = await getJson(
-        creds.accessToken,
-        sessionsUrl,
-        `include_trigger_sessions=true&limit=${RUN_PAGE}&exclude_tags=-`
-      )
-      if (attempt.failure) {
-        console.error('[routines] run history unavailable:', attempt.message)
-      } else {
-        const recent = toArray(attempt.payload)
-        const byTrigger = new Map<string, RoutineRun[]>()
-        for (const raw of recent) {
-          const hit = toRun(raw)
-          if (!hit || hit.triggerId === hit.run.sessionId) continue
-          const list = byTrigger.get(hit.triggerId) ?? []
-          list.push(hit.run)
-          byTrigger.set(hit.triggerId, list)
-        }
-        for (const routine of routines) {
-          const at = (r: RoutineRun): number =>
-            r.startedAt ? (Date.parse(r.startedAt) || 0) : 0
-          const runs = (byTrigger.get(routine.id) ?? []).sort((a, b) => at(b) - at(a))
-          routine.runs = runs.slice(0, RUNS_PER_ROUTINE)
-          routine.running = runs.some((r) => r.outcome === 'running')
-        }
-      }
-    }
-
+    // One request per refresh: the runs come back in a single page and are
+    // folded into a row per task here, with no per-task fan-out.
+    const routines = groupRuns(listing)
     return { routines, available: true, fetchedAt: new Date().toISOString() }
   } catch (err) {
     // 'stale' and 'signed-out' are the two the panel words as a sign-in
